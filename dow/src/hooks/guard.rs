@@ -615,7 +615,7 @@ fn check_agent_file_access(
 
     let in_scope = allowed_files
         .iter()
-        .any(|f| rel_str.ends_with(f.as_str()) || *rel_str == *f);
+        .any(|f| scope_entry_matches(f, &rel_str, project_root));
 
     if in_scope {
         None
@@ -629,6 +629,32 @@ fn check_agent_file_access(
             rel_str
         ))
     }
+}
+
+/// Normalize a declared scope entry into a project-relative path: trims
+/// surrounding whitespace, drops a leading `./`, and removes trailing `/`.
+fn normalize_scope_entry(entry: &str) -> String {
+    let trimmed = entry.trim();
+    let without_dot = trimmed.strip_prefix("./").unwrap_or(trimmed);
+    without_dot.trim_end_matches('/').to_string()
+}
+
+/// Whether a declared scope entry covers `rel_str`, the project-relative path
+/// of the write target.
+///
+/// File entries match that exact path and nothing else. Directory entries
+/// cover every path underneath them, and are recognized either by a trailing
+/// `/` in the declaration or by resolving to a directory inside the project.
+fn scope_entry_matches(entry: &str, rel_str: &str, project_root: &Path) -> bool {
+    let normalized = normalize_scope_entry(entry);
+    if normalized.is_empty() {
+        return false;
+    }
+    if rel_str == normalized {
+        return true;
+    }
+    let is_directory = entry.trim_end().ends_with('/') || project_root.join(&normalized).is_dir();
+    is_directory && rel_str.starts_with(&format!("{}/", normalized))
 }
 
 fn get_issue_files(doc_root: &Path, target_id: &str) -> Vec<String> {

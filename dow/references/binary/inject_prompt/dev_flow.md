@@ -20,7 +20,7 @@ Attend to the injected `dev-flow status` to understand the current state, and ma
 - When hook output contains `[BLOCKED]`, stop all code modifications. Flow management commands (`dow task create`, `dow issue create`, `dow status`, `/iterate`) remain available.
 - Before starting tasks or issues, use `dow show <task-ids/issue-ids>` for context; mixed IDs are supported. Add `-v` for compacted files and issue locations, or `--fields files,done_when` to select fields. If a task has `refs`, read the corresponding SPEC sections.
 - Do not work on items outside `dow task list`. New requests must first become a task/issue before work begins.
-- Do not modify files outside the current task/issue's declared `files` scope. If additional files need changes, update the task scope first (`dow task update <ID> --files ...`).
+- Do not modify files outside the current task/issue's declared `files` scope (dirs supported). If additional files need changes, update the task scope first (`dow task update <ID> --files ...`).
 - **Completion sequence (MUST execute immediately, no delay):**
   - Task done: `dow task done <ID>` (auto-runs tests, auto-revokes claim on success); add `-v` to stream test output and show completion status
   - Issue fixed: `dow issue close <ID>` (auto-revokes claim on success)

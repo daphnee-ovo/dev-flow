@@ -474,3 +474,58 @@ fn test_dev_nonexistent_file_outside_scope_denied() {
     let (stdout, _) = run_guard(&dir, "src/nonexistent_random.py");
     assert_deny(&stdout);
 }
+
+// ─── DEV phase: directory scope + tightened matching ─────────────────────────
+
+fn claim_t001(dir: &Path) {
+    Command::new(env!("CARGO_BIN_EXE_dow"))
+        .args(["claim", "T001"])
+        .current_dir(dir)
+        .output()
+        .unwrap();
+}
+
+/// A declared entry written with a trailing slash is a directory scope, so it
+/// covers every file under that directory.
+#[test]
+fn test_dev_directory_scope_with_trailing_slash_allows_nested_file() {
+    let dir = create_test_dir();
+    setup_env_with_files(&dir, "DEV", "quick", &["src/commands/"]);
+    claim_t001(&dir);
+    let (stdout, _) = run_guard(&dir, "src/commands/build.rs");
+    assert_allow(&stdout);
+}
+
+/// A declared entry that resolves to an existing directory is a directory
+/// scope even without the trailing slash.
+#[test]
+fn test_dev_existing_directory_scope_without_slash_allows_nested_file() {
+    let dir = create_test_dir();
+    setup_env_with_files(&dir, "DEV", "quick", &["src/commands"]);
+    fs::create_dir_all(dir.join("src/commands")).unwrap();
+    claim_t001(&dir);
+    let (stdout, _) = run_guard(&dir, "src/commands/build.rs");
+    assert_allow(&stdout);
+}
+
+/// Directory scope is bounded by a path separator, so `src/` must not cover
+/// files in the unrelated `src2/` directory.
+#[test]
+fn test_dev_directory_scope_does_not_leak_to_sibling_prefix() {
+    let dir = create_test_dir();
+    setup_env_with_files(&dir, "DEV", "quick", &["src/"]);
+    claim_t001(&dir);
+    let (stdout, _) = run_guard(&dir, "src2/main.rs");
+    assert_deny(&stdout);
+}
+
+/// File scope must be an exact project-relative path, not a loose string
+/// suffix: declaring `src/main.rs` must not authorize `vendor/src/main.rs`.
+#[test]
+fn test_dev_file_scope_does_not_match_loose_suffix() {
+    let dir = create_test_dir();
+    setup_env_with_files(&dir, "DEV", "quick", &["src/main.rs"]);
+    claim_t001(&dir);
+    let (stdout, _) = run_guard(&dir, "vendor/src/main.rs");
+    assert_deny(&stdout);
+}

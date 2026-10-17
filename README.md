@@ -228,7 +228,7 @@ run: cargo update -p dev-flow --manifest-path dow/Cargo.toml
 `dow claim` lets agents claim a task or issue before working on it:
 
 - **Dependency check** — blocks claiming if upstream dependencies are unresolved
-- **File scope enforcement** — guard hook warns when writing outside declared files
+- **File scope enforcement** — the guard hook denies writes outside the claimed item's declared files; directories are supported
 - **Claim lock** — stored in `.dev-doc/<branch>/claim.lock`, prevents concurrent claims
 - **Verbose claim details** — `dow claim <ID> --verbose` (or `-v`) prints the claimed item and its remaining claim time; `dow task show --verbose` also accepts `-v`
 - **In Progress visibility** — claimed items appear in the dashboard's In Progress column
