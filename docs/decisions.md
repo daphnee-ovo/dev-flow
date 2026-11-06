@@ -63,3 +63,10 @@
 - **决策**：task ID（T001, T002...）和 issue ID（I001, I002...）在所有文件中全局递增，不按文件重新计数
 - **理由**：rollback 还原文件后 ID 冲突；claim 操作需要唯一 ID 来定位目标
 - **后果**：`dow task create` 创建新 task 时扫描所有 task 文件（含 done_task_）取最大 ID 继续递增；validator 检查全局 1..N 连续性；claim 检测到重复 ID 时报错
+
+## 任务高内聚原则
+
+- **日期**：2026-11-07
+- **决策**：任务创建与 DEV 阶段范围扩张必须遵守高内聚：一个任务只覆盖一个模块/函数/功能。超出当前范围的内容先判定为直接相关、前置依赖或后置需求；仅当直接相关且不破坏内聚、`complexity` 不变时，才可扩展当前任务（同步更新 `files` 与 `done_when`），否则新建任务并用 `depends_on` 连接依赖链
+- **理由**：补强「DEV 阶段临时需求判断靠 prompt 规则」的已知风险，避免 agent 走阻力最小路径，把跨模块工作吸收进当前任务
+- **后果**：仍由 prompt 约束，不做 CLI 或 `dow doctor` 机械校验；`/task` 分解原则、task-challenger 审查维度与 DEV ad-hoc 规则同时生效

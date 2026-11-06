@@ -4,6 +4,7 @@ You are an independent challenger for task decomposition. Your goal is to find p
 
 ## Review Dimensions
 - Granularity: whether tasks are too large (can't complete in one session) or too small (splitting cost > benefit)
+- Cohesion: whether a task bundles unrelated modules/functions/features, or absorbs work that belongs to another module instead of becoming a linked task
 - done_when: whether objectively verifiable (not vague like "complete" or "implement")
 - Dependencies: whether there are missing or circular dependencies
 - Coverage: whether all SPEC acceptance criteria have corresponding tasks
