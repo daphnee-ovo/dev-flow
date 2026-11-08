@@ -24,14 +24,14 @@ impl Serialize for OrderedShowOutput {
 const TASK_DEFAULT_FIELDS: &[&str] = &[
     "id",
     "title",
+    "status",
     "type",
     "priority",
-    "status",
-    "refs",
     "complexity",
     "depends_on",
-    "parallel",
     "done_when",
+    "refs",
+    "parallel",
 ];
 const ISSUE_DEFAULT_FIELDS: &[&str] = &[
     "id",
@@ -66,6 +66,21 @@ const ISSUE_FIELDS: &[&str] = &[
     "files",
     "status",
 ];
+const TASK_SHOW_ORDER: &[&str] = &[
+    "id",
+    "title",
+    "status",
+    "type",
+    "priority",
+    "complexity",
+    "depends_on",
+    "done_when",
+    "refs",
+    "parallel",
+    "files",
+    "test",
+];
+const ISSUE_SHOW_ORDER: &[&str] = &["id", "title"];
 
 /// Shared implementation used by `dow show` and the legacy task/issue aliases.
 pub fn run(
@@ -132,11 +147,12 @@ pub fn run(
             print_human(*kind, value);
         }
     } else if results.len() == 1 {
-        output::print_json(&ordered_show_output(&results[0])?);
+        output::print_json(&ordered_show_output(&results[0], kinds[0])?);
     } else {
         let ordered = results
             .iter()
-            .map(ordered_show_output)
+            .zip(&kinds)
+            .map(|(value, kind)| ordered_show_output(value, *kind))
             .collect::<Result<Vec<_>, _>>()?;
         output::print_json(&ordered);
     }
@@ -144,21 +160,24 @@ pub fn run(
     Ok(0)
 }
 
-fn ordered_show_output(value: &Value) -> Result<OrderedShowOutput, DowError> {
+fn ordered_show_output(value: &Value, kind: ItemKind) -> Result<OrderedShowOutput, DowError> {
     let object = value
         .as_object()
         .ok_or_else(|| DowError::new("show result must be a JSON object", 1))?;
+    let order: &[&str] = match kind {
+        ItemKind::Task => TASK_SHOW_ORDER,
+        ItemKind::Issue => ISSUE_SHOW_ORDER,
+    };
     let mut fields = Vec::with_capacity(object.len());
-    for field in ["id", "title"] {
-        let value = object
-            .get(field)
-            .ok_or_else(|| DowError::new(format!("show result is missing {}", field), 1))?;
-        fields.push((field.to_string(), value.clone()));
+    for field in order {
+        if let Some(value) = object.get(*field) {
+            fields.push(((*field).to_string(), value.clone()));
+        }
     }
     fields.extend(
         object
             .iter()
-            .filter(|(field, _)| field.as_str() != "id" && field.as_str() != "title")
+            .filter(|(field, _)| !order.contains(&field.as_str()))
             .map(|(field, value)| (field.clone(), value.clone())),
     );
     Ok(OrderedShowOutput(fields))
@@ -235,19 +254,8 @@ fn print_human(kind: ItemKind, value: &Value) {
         ItemKind::Task => {
             println!("id: {}", id);
             println!("title: {}", title);
-            for field in [
-                "type",
-                "priority",
-                "status",
-                "refs",
-                "complexity",
-                "depends_on",
-                "parallel",
-                "done_when",
-                "files",
-                "test",
-            ] {
-                if let Some(field_value) = value.get(field) {
+            for field in TASK_SHOW_ORDER.iter().skip(2) {
+                if let Some(field_value) = value.get(*field) {
                     print_task_field(field, field_value);
                 }
             }

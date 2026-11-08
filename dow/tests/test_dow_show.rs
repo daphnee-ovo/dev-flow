@@ -97,3 +97,107 @@ fn show_serializes_id_and_title_first_by_default_and_with_fields() {
         assert_id_title_are_first_two(&stdout, "ISSUE-I001");
     }
 }
+
+fn top_level_key_order(output: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    for line in output.lines() {
+        let indent = line.len() - line.trim_start().len();
+        if indent != 2 {
+            continue;
+        }
+        let trimmed = line.trim_start();
+        if let Some(rest) = trimmed.strip_prefix('"') {
+            if let Some((key, _)) = rest.split_once('"') {
+                keys.push(key.to_string());
+            }
+        }
+    }
+    keys
+}
+
+#[test]
+fn show_task_json_fields_follow_the_fixed_order() {
+    let dir = isolated_test_project();
+    let all_fields = vec![
+        "id",
+        "title",
+        "status",
+        "type",
+        "priority",
+        "complexity",
+        "depends_on",
+        "done_when",
+        "refs",
+        "parallel",
+        "files",
+        "test",
+    ];
+
+    for (args, expected) in [
+        (
+            vec!["show", "T001"],
+            vec![
+                "id",
+                "title",
+                "status",
+                "type",
+                "priority",
+                "complexity",
+                "depends_on",
+                "done_when",
+                "refs",
+                "parallel",
+            ],
+        ),
+        (
+            vec!["show", "T001", "--fields", "files,done_when"],
+            vec!["id", "title", "done_when", "files"],
+        ),
+        (vec!["show", "T001", "-v"], all_fields),
+    ] {
+        let output = run_dow(dir.path(), &args);
+        assert!(
+            output.status.success(),
+            "dow {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(
+            top_level_key_order(&stdout),
+            expected,
+            "unexpected field order for dow {:?}",
+            args
+        );
+    }
+}
+
+#[test]
+fn human_show_task_fields_follow_the_fixed_order() {
+    let dir = isolated_test_project();
+    let output = run_dow(dir.path(), &["show", "T001", "-H"]);
+    assert!(
+        output.status.success(),
+        "dow show T001 -H failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let keys: Vec<&str> = stdout
+        .lines()
+        .filter(|line| line.starts_with("  ") && !line.starts_with("    "))
+        .filter_map(|line| line.trim().split_once(':').map(|(key, _)| key))
+        .collect();
+    assert_eq!(
+        keys,
+        vec![
+            "status",
+            "type",
+            "priority",
+            "complexity",
+            "depends_on",
+            "done_when",
+            "refs",
+            "parallel",
+        ]
+    );
+}
