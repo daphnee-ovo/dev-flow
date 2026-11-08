@@ -287,7 +287,7 @@ Commands, skills, and agents are shared across platforms. Hooks call the global 
 | `dow issue create/update/close/show/list` | Issue lifecycle management |
 | `dow fix` | Compatibility alias for `dow doctor --fix` |
 | `dow test` | Full project-level test suite |
-| `dow test <TASK-ID>` | Task-level test for the Task's files.test |
+| `dow test <TASK-ID>` | Task-level test for the Task's `test` entries (paths or commands) |
 | `dow scan` | Project structure scan |
 | `dow version [--set X.Y.Z] [--bump patch]` | Read/write multi-branch VERSION |
 | `dow iterate [--confirm]` | Delivery: archive + commit + tag + bump |

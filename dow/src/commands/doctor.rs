@@ -64,6 +64,8 @@ pub fn run(args: DoctorArgs, human: bool) -> Result<i32, DowError> {
     check_spec_ac(&doc_root_path, &mode, &mut errors, &mut warnings);
     check_test_report(&doc_root_path, total_tasks, done_tasks, &mut warnings);
     check_task_nums(&doc_root_path, &mut errors);
+    check_legacy_test_scope(&doc_root_path, &mut warnings);
+    check_archive_test_column(&mut warnings);
 
     // ══════════════════════════════════════════════════════════════════════
     // Phase 2: validate.rs logic (structural checks)
@@ -106,6 +108,8 @@ pub fn run(args: DoctorArgs, human: bool) -> Result<i32, DowError> {
         check_phase_files(&doc_root_path, &phase, &mut warnings);
         check_spec_ac(&doc_root_path, &mode, &mut errors, &mut warnings);
         check_task_nums(&doc_root_path, &mut errors);
+        check_legacy_test_scope(&doc_root_path, &mut warnings);
+        check_archive_test_column(&mut warnings);
 
         let post_fix_errors = doc_validator::validate_all(&doc_root_path);
         for ve in &post_fix_errors {
@@ -244,6 +248,48 @@ fn check_task_nums(doc_root: &Path, errors: &mut Vec<String>) {
                 }
             }
         }
+    }
+}
+
+/// Warn on task files that still declare tests under `files:`.
+fn check_legacy_test_scope(doc_root: &Path, warnings: &mut Vec<String>) {
+    let task_dir = doc_root.join("task");
+    if !task_dir.is_dir() {
+        return;
+    }
+    if let Ok(entries) = fs::read_dir(&task_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !name.ends_with(".md")
+                || !(name.starts_with("task_") || name.starts_with("done_task_"))
+            {
+                continue;
+            }
+            if let Ok(content) = fs::read_to_string(entry.path()) {
+                if crate::commands::task::has_legacy_test_scope(&content) {
+                    warnings.push(format!(
+                        "{}: tests declared under files (legacy layout); run `dow doctor --fix` to move them to a top-level test list",
+                        name
+                    ));
+                }
+            }
+        }
+    }
+}
+
+/// Warn when the archive database still uses the legacy `files_test` column.
+fn check_archive_test_column(warnings: &mut Vec<String>) {
+    let base = crate::core::archive_db::archive_base();
+    if !base.join("archive.db").exists() {
+        return;
+    }
+    let Ok(conn) = crate::core::archive_db::open_or_create(&base) else {
+        return;
+    };
+    if crate::core::archive_db::has_legacy_test_column(&conn) {
+        warnings.push(
+            "archive.db: tasks table still uses the legacy files_test column; run `dow doctor --fix` to rename it to test".to_string(),
+        );
     }
 }
 
@@ -582,16 +628,66 @@ fn run_auto_fix(doc_root: &Path) -> (Vec<String>, Vec<String>) {
     fix_task_rename(&task_dir, &mut fixed);
 
     // Fix task global sequence conflicts: renumber by file date
-    if let Ok(result) = crate::core::renumber::renumber(&task_dir, crate::core::item_id::ItemKind::Task) {
+    if let Ok(result) =
+        crate::core::renumber::renumber(&task_dir, crate::core::item_id::ItemKind::Task)
+    {
         if result.changed > 0 {
-            fixed.push(format!("task global sequence renumbering: fixed {} items", result.changed));
+            fixed.push(format!(
+                "task global sequence renumbering: fixed {} items",
+                result.changed
+            ));
         }
     }
 
     // Fix issue global sequence conflicts: renumber by file date
-    if let Ok(result) = crate::core::renumber::renumber(&issue_dir, crate::core::item_id::ItemKind::Issue) {
+    if let Ok(result) =
+        crate::core::renumber::renumber(&issue_dir, crate::core::item_id::ItemKind::Issue)
+    {
         if result.changed > 0 {
-            fixed.push(format!("issue global sequence renumbering: fixed {} items", result.changed));
+            fixed.push(format!(
+                "issue global sequence renumbering: fixed {} items",
+                result.changed
+            ));
+        }
+    }
+
+    // Fix legacy `files.test` layout in task files
+    if task_dir.is_dir() {
+        if let Ok(entries) = fs::read_dir(&task_dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if !name.ends_with(".md")
+                    || !(name.starts_with("task_") || name.starts_with("done_task_"))
+                {
+                    continue;
+                }
+                let Ok(content) = fs::read_to_string(entry.path()) else {
+                    continue;
+                };
+                let Some(migrated) = crate::commands::task::migrate_legacy_test_scope(&content)
+                else {
+                    continue;
+                };
+                match fs::write(entry.path(), &migrated) {
+                    Ok(()) => fixed.push(format!(
+                        "{}: moved tests from files to a top-level test list",
+                        name
+                    )),
+                    Err(error) => unfixable.push(format!("{}: write failed - {}", name, error)),
+                }
+            }
+        }
+    }
+
+    // Rename the legacy archive `files_test` column to `test`
+    let archive_base = crate::core::archive_db::archive_base();
+    if archive_base.join("archive.db").exists() {
+        match crate::core::archive_db::open_or_create(&archive_base)
+            .and_then(|conn| crate::core::archive_db::migrate_test_column(&conn))
+        {
+            Ok(true) => fixed.push("archive.db: renamed files_test column to test".to_string()),
+            Ok(false) => {}
+            Err(error) => unfixable.push(format!("archive.db: migration failed - {}", error)),
         }
     }
 

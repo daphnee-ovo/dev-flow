@@ -8,11 +8,11 @@
 
 ## Public Input
 
-Task create/update accepts a nested file object via `--file`, for example
-`--file '{"modify":["src/main.rs"],"test":["tests/task.rs"]}'`. Stdin JSON
-places the same object under the top-level `files` key. `create` and `modify`
-are individually optional, but at least one must contain a non-empty path;
-`test` is optional.
+Task create/update accepts a file object via `--files`, for example
+`--files '{"modify":["src/main.rs"]}'`. Stdin JSON places the same object under
+the `files` key. `create` and `modify` are individually optional, but at least
+one must contain a non-empty path; `test` is optional and lists test file paths
+or shell commands, for example `--test 'tests/task.rs,bash tests/run.sh'`.
 
 ## 模板
 
@@ -29,7 +29,9 @@ nums: <任务总数>
   - files:
       create: []
       modify: ["path/to/file"]
-      test: ["tests/test_x.sh"]
+  - test:
+      - tests/test_x.sh
+      - bash tests/test_y.sh
   - depends_on: []
   - parallel: false
   - complexity: S
@@ -43,7 +45,8 @@ nums: <任务总数>
   - files:
       create: ["src/new_module.ts"]
       modify: []
-      test: ["tests/test_module.sh"]
+  - test:
+      - tests/test_module.sh
   - depends_on: [TASK-T001]
   - parallel: true
   - complexity: M
@@ -58,7 +61,8 @@ nums: <任务总数>
   - files:
       create: []
       modify: ["src/core.ts"]
-      test: ["tests/test_core.sh"]
+  - test:
+      - bash tests/test_core.sh
   - depends_on: []
   - parallel: false
   - complexity: S
@@ -77,7 +81,7 @@ nums: <任务总数>
 | refs | 关联的 SPEC 验收条件或需求来源 |
 | files.create | 需要新建的文件列表 |
 | files.modify | 需要修改的文件列表 |
-| files.test | 对应的测试文件列表(如果存在则为对应文件，如果不存在则为应创建测试文件) |
+| test | 测试文件路径或 shell 命令列表 |
 | depends_on | 前置依赖的任务标识（可跨文件引用：`<文件名>:TASK-T00N`） |
 | parallel | 是否可与同级任务并行执行 |
 | complexity | S=小 / M=中 / L=大（详见下方定义） |

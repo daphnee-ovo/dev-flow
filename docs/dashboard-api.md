@@ -109,9 +109,9 @@ List all tasks with optional filters.
       "refs": "SPEC-AC-001",
       "files": {
         "create": ["src/auth.rs"],
-        "modify": ["src/main.rs"],
-        "test": ["tests/auth_test.rs"]
-      }
+        "modify": ["src/main.rs"]
+      },
+      "test": ["tests/auth_test.rs"]
     }
   ],
   "total": 12,
@@ -135,9 +135,9 @@ Create a new task.
   "refs": "SPEC-AC-001",
   "files": {
     "create": ["src/auth.rs"],
-    "modify": ["src/main.rs"],
-    "test": ["tests/auth_test.rs"]
+    "modify": ["src/main.rs"]
   },
+  "test": ["tests/auth_test.rs"],
   "depends_on": ["TASK-T001"],
   "parallel": false,
   "done_when": ["Login endpoint passes tests"]

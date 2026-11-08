@@ -86,11 +86,12 @@ If NO item has `+`/`-` prefix → full replacement (backward compatible). Mixing
 #### task create — nested file scope
 
 ```json
-{"title":"string", "type":"feat|fix|refactor|docs|perf|test|style", "priority":"P0|P1|P2", "refs":"string", "files":{"create":[], "modify":["src/a.rs"], "test":[]}, "depends_on":[], "parallel":false, "complexity":"S|M|L", "done_when":["criterion"]}
+{"title":"string", "type":"feat|fix|refactor|docs|perf|test|style", "priority":"P0|P1|P2", "refs":"string", "files":{"create":[], "modify":["src/a.rs"]}, "test":["tests/a.rs"], "depends_on":[], "parallel":false, "complexity":"S|M|L", "done_when":["criterion"]}
 ```
 `files.create` and `files.modify` are individually optional, but at least one
 must contain a non-empty path. CLI input uses `--files '{"modify":["src/a.rs"]}'`.
 `--files` supports brace expressions to combine common prefixes or suffixes in task paths.
+`test` lists test file paths or shell commands, e.g. `--test "tests/a.rs,bash tests/run.sh"`.
 
 #### issue create — nested file scope
 

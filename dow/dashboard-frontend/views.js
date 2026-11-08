@@ -102,16 +102,114 @@ function showToast(message, type) {
 // ─── Home View ───
 let homeInitialized = false;
 let selectedItemId = null;
-const graphFilters = { status: 'active', priority: 'all' };
+const graphFilters = { status: 'active', priority: 'all', search: '', showImplicitDependencies: true };
+let graphSearchTimer = null;
+
+function itemMatchesGraphSearch(item) {
+  const query = graphFilters.search.trim().toLocaleLowerCase();
+  if (!query) return true;
+  const searchable = `${item.id || ''} ${item.title || ''}`.toLocaleLowerCase();
+  return searchable.includes(query);
+}
 
 // Called by graph.js when a node is clicked
 function selectItemFromGraph(taskId) {
   selectedItemId = taskId;
-  if (appData) renderHome(appData);
+  if (appData) renderHomeItems(appData);
+}
+
+function renderHomeItems(data) {
+  const items = [
+    ...data.tasks.map(t => ({ ...t, kind: 'task' })),
+    ...data.issues.filter(i => i.status === 'open').map(i => ({ ...i, kind: 'issue', priority: i.severity })),
+  ].sort((a, b) => a.id.localeCompare(b.id));
+  const visibleItems = items.filter(itemMatchesGraphSearch);
+  const panel = document.getElementById('items-panel');
+  const homeFilesOpen = panel.querySelector('.item-detail-overlay .files-section[open]') !== null;
+  const itemsHtml = visibleItems.map(item => {
+    const color = item.kind === 'task' ? (colorMap[item.priority] || 'var(--color-edge)') : (colorMap[item.severity] || 'var(--color-edge)');
+    return `<li data-item-id="${item.id}"><span class="dot" style="background:${color}"></span><span class="id">${item.id}</span>${esc(item.title)}</li>`;
+  }).join('');
+  const emptyMessage = graphFilters.search.trim() ? 'No matching tasks or issues' : 'All clear';
+
+  panel.innerHTML = `<h3>Tasks</h3><ul class="item-list">${itemsHtml || `<li class="empty-state" role="status">${emptyMessage}</li>`}</ul>`;
+
+  if (selectedItemId) {
+    const item = visibleItems.find(i => i.id === selectedItemId);
+    if (item) {
+      const overlay = document.createElement('div');
+      overlay.className = 'item-detail-overlay';
+      overlay.innerHTML = `
+        <button class="back-btn" id="back-to-list">← Back</button>
+        <h4>${esc(item.title)}</h4>
+        <div class="meta-row">
+          <span class="badge badge-${(item.priority||'P1').toLowerCase()}">${item.priority}</span>
+          <span class="badge" style="background:var(--color-surface-alt)">${item.complexity || 'S'}</span>
+          <span class="badge" style="background:var(--color-surface-alt)">${item.status}</span>
+        </div>
+        ${item.refs ? `<div class="refs">refs: ${esc(item.refs)}</div>` : ''}
+        ${(item.depends_on||[]).length ? `<div style="font-size:12px;color:var(--color-text-muted);margin:8px 0;">Depends: ${item.depends_on.map(esc).join(', ')}</div>` : ''}
+        ${renderFilesSection(item)}
+        ${renderTestSection(item)}
+        ${(item.done_when||[]).length ? '<ul class="done-list">' + item.done_when.map(d => `<li>${esc(d)}</li>`).join('') + '</ul>' : ''}
+      `;
+      panel.appendChild(overlay);
+      if (homeFilesOpen) {
+        const fs = overlay.querySelector('.files-section');
+        if (fs) fs.setAttribute('open', '');
+        const ts = overlay.querySelectorAll('.files-section')[1];
+        if (ts) ts.setAttribute('open', '');
+      }
+      overlay.querySelector('#back-to-list').addEventListener('click', () => {
+        selectedItemId = null;
+        renderHomeItems(data);
+      });
+    } else {
+      selectedItemId = null;
+    }
+  }
+
+  panel.querySelectorAll('.item-list li[data-item-id]').forEach(li => {
+    li.addEventListener('click', () => {
+      selectedItemId = li.dataset.itemId;
+      renderHomeItems(data);
+    });
+  });
+}
+
+function renderHomeGraph(data, options = {}) {
+  const query = graphFilters.search.trim();
+  const filteredTasks = data.tasks.filter(t => {
+    if (graphFilters.status === 'active' && t.status === 'done') return false;
+    if (graphFilters.status === 'closed' && t.status !== 'done') return false;
+    if (graphFilters.priority !== 'all' && t.priority !== graphFilters.priority) return false;
+    return true;
+  });
+  const filteredIssues = data.issues.filter(i => {
+    if (graphFilters.status === 'active' && i.status === 'closed') return false;
+    if (graphFilters.status === 'closed' && i.status !== 'closed') return false;
+    if (graphFilters.priority !== 'all' && i.severity !== graphFilters.priority) return false;
+    return true;
+  });
+  const resultCount = [...filteredTasks, ...filteredIssues].filter(itemMatchesGraphSearch).length;
+  const resultCountEl = document.getElementById('graph-result-count');
+  if (resultCountEl) resultCountEl.textContent = query ? `${resultCount} found` : `${resultCount} items`;
+
+  renderGraph(document.getElementById('graph-panel'), filteredTasks, filteredIssues, {
+    showImplicitDependencies: graphFilters.showImplicitDependencies,
+    fitToView: options.fitToView === true,
+    searchQuery: query,
+    emptyMessage: query ? 'No tasks or issues match your search and filters' : 'No tasks or issues match the current filters',
+  });
 }
 
 function renderHome(data) {
   const el = document.getElementById('view-home');
+
+  if (graphSearchTimer !== null) {
+    clearTimeout(graphSearchTimer);
+    graphSearchTimer = null;
+  }
 
   if (!homeInitialized) {
     el.innerHTML = `
@@ -139,66 +237,7 @@ function renderHome(data) {
     <div class="status-item"><span class="label">Updated</span><span class="value">${s.updated || '—'}</span></div>
   `;
 
-  // Items panel — list view or detail view
-  const items = [
-    ...data.tasks.map(t => ({ ...t, kind: 'task' })),
-    ...data.issues.filter(i => i.status === 'open').map(i => ({ ...i, kind: 'issue', priority: i.severity })),
-  ];
-  items.sort((a, b) => a.id.localeCompare(b.id));
-
-  const panel = document.getElementById('items-panel');
-  // 保存 overlay 中 files-section 的 open 状态
-  const homeFilesOpen = panel.querySelector('.item-detail-overlay .files-section[open]') !== null;
-
-  // Always render the list
-  const itemsHtml = items.map(item => {
-    const color = item.kind === 'task' ? (colorMap[item.priority] || '#D4C4BE') : (colorMap[item.severity] || '#D4C4BE');
-    return `<li data-item-id="${item.id}"><span class="dot" style="background:${color}"></span><span class="id">${item.id}</span>${esc(item.title)}</li>`;
-  }).join('');
-
-  panel.innerHTML = `<h3>Tasks</h3><ul class="item-list">${itemsHtml || '<li style="color:var(--color-text-muted)">All clear</li>'}</ul>`;
-
-  // If an item is selected, show overlay on top
-  if (selectedItemId) {
-    const item = items.find(i => i.id === selectedItemId);
-    if (item) {
-      const overlay = document.createElement('div');
-      overlay.className = 'item-detail-overlay';
-      overlay.innerHTML = `
-        <button class="back-btn" id="back-to-list">← Back</button>
-        <h4>${esc(item.title)}</h4>
-        <div class="meta-row">
-          <span class="badge badge-${(item.priority||'P1').toLowerCase()}">${item.priority}</span>
-          <span class="badge" style="background:var(--color-surface-alt)">${item.complexity || 'S'}</span>
-          <span class="badge" style="background:var(--color-surface-alt)">${item.status}</span>
-        </div>
-        ${item.refs ? `<div class="refs">refs: ${esc(item.refs)}</div>` : ''}
-        ${(item.depends_on||[]).length ? `<div style="font-size:12px;color:var(--color-text-muted);margin:8px 0;">Depends: ${item.depends_on.map(esc).join(', ')}</div>` : ''}
-        ${renderFilesSection(item)}
-        ${(item.done_when||[]).length ? '<ul class="done-list">' + item.done_when.map(d => `<li>${esc(d)}</li>`).join('') + '</ul>' : ''}
-      `;
-      panel.appendChild(overlay);
-      // 恢复 files-section open 状态
-      if (homeFilesOpen) {
-        const fs = overlay.querySelector('.files-section');
-        if (fs) fs.setAttribute('open', '');
-      }
-      overlay.querySelector('#back-to-list').addEventListener('click', () => {
-        selectedItemId = null;
-        renderHome(data);
-      });
-    } else {
-      selectedItemId = null;
-    }
-  }
-
-  // Click handler for list items
-  panel.querySelectorAll('.item-list li[data-item-id]').forEach(li => {
-    li.addEventListener('click', () => {
-      selectedItemId = li.dataset.itemId;
-      renderHome(data);
-    });
-  });
+  renderHomeItems(data);
 
   // Graph filters
   const gfEl = document.getElementById('graph-filters');
@@ -216,30 +255,41 @@ function renderHome(data) {
       <button class="filter-btn ${graphFilters.priority === 'P1' ? 'active' : ''}" data-gf="priority" data-value="P1">P1</button>
       <button class="filter-btn ${graphFilters.priority === 'P2' ? 'active' : ''}" data-gf="priority" data-value="P2">P2</button>
     </div>
+    <label class="graph-search-control" for="graph-task-search">
+      <span class="filter-label">Find task</span>
+      <input id="graph-task-search" type="search" value="${esc(graphFilters.search)}" placeholder="ID or title" aria-label="Search tasks and issues by ID or title">
+    </label>
+    <label class="graph-implicit-toggle">
+      <input id="show-implicit-dependencies" type="checkbox" ${graphFilters.showImplicitDependencies ? 'checked' : ''}>
+      <span>Show inferred dependencies</span>
+    </label>
+    <span class="graph-result-count" id="graph-result-count" aria-live="polite"></span>
   `;
-  gfEl.querySelectorAll('.filter-btn').forEach(btn => {
+  gfEl.querySelectorAll('.filter-btn[data-gf]').forEach(btn => {
     btn.addEventListener('click', () => {
       graphFilters[btn.dataset.gf] = btn.dataset.value;
       renderHome(data);
     });
   });
 
-  // Filter graph data
-  const filteredTasks = data.tasks.filter(t => {
-    if (graphFilters.status === 'active' && t.status === 'done') return false;
-    if (graphFilters.status === 'closed' && t.status !== 'done') return false;
-    if (graphFilters.priority !== 'all' && t.priority !== graphFilters.priority) return false;
-    return true;
-  });
-  const filteredIssues = data.issues.filter(i => {
-    if (graphFilters.status === 'active' && i.status === 'closed') return false;
-    if (graphFilters.status === 'closed' && i.status !== 'closed') return false;
-    if (graphFilters.priority !== 'all' && i.severity !== graphFilters.priority) return false;
-    return true;
+  const searchInput = gfEl.querySelector('#graph-task-search');
+  searchInput.addEventListener('input', () => {
+    graphFilters.search = searchInput.value;
+    if (graphSearchTimer !== null) clearTimeout(graphSearchTimer);
+    graphSearchTimer = setTimeout(() => {
+      graphSearchTimer = null;
+      renderHomeItems(data);
+      renderHomeGraph(data, { fitToView: true });
+    }, 100);
   });
 
-  // Graph
-  renderGraph(document.getElementById('graph-panel'), filteredTasks, filteredIssues);
+  const implicitToggle = gfEl.querySelector('#show-implicit-dependencies');
+  implicitToggle.addEventListener('change', () => {
+    graphFilters.showImplicitDependencies = implicitToggle.checked;
+    renderHomeGraph(data);
+  });
+
+  renderHomeGraph(data);
 }
 
 // ─── Docs View ───
@@ -359,6 +409,7 @@ function renderTasks(data) {
       ${t.refs ? `<div class="refs">refs: ${esc(t.refs)}</div>` : ''}
       ${(t.depends_on||[]).length ? `<div class="deps">← ${t.depends_on.map(esc).join(', ')}</div>` : ''}
       ${renderFilesSection(t)}
+      ${renderTestSection(t)}
       ${(t.done_when||[]).length ? '<ul class="done-when">' + t.done_when.map(d => `<li>${esc(d)}</li>`).join('') + '</ul>' : ''}
     </div>
   `).join('');
@@ -495,10 +546,10 @@ function renderIssues(data) {
 const KANBAN_FOLD_LIMIT = 5;
 
 function renderKanbanCol(title, tasks) {
-  const bgMap = { P0: '#FFF5F6', P1: '#FFF8F2', P2: '#F2FBF5' };
+  const bgMap = { P0: 'var(--color-p0-soft)', P1: 'var(--color-p1-soft)', P2: 'var(--color-p2-soft)' };
   const cards = tasks.map((t, i) => {
-    const color = colorMap[t.priority] || '#D4C4BE';
-    const bg = bgMap[t.priority] || '#FFF8F2';
+    const color = colorMap[t.priority] || 'var(--color-edge)';
+    const bg = bgMap[t.priority] || 'var(--color-surface-alt)';
     const hidden = i >= KANBAN_FOLD_LIMIT ? ' kanban-card-hidden' : '';
     return `<div class="kanban-card${hidden}" style="border-color:${color};background:${bg}" data-id="${t.id}">
       <div class="card-id">${t.id} · ${t.complexity || 'S'}</div>
@@ -513,10 +564,10 @@ function renderKanbanCol(title, tasks) {
 }
 
 function renderIssueKanbanCol(title, issues) {
-  const bgMap = { P0: '#FFF5F6', P1: '#FFF8F2', P2: '#F2FBF5' };
+  const bgMap = { P0: 'var(--color-p0-soft)', P1: 'var(--color-p1-soft)', P2: 'var(--color-p2-soft)' };
   const cards = issues.map((i, idx) => {
-    const color = colorMap[i.severity] || '#D4C4BE';
-    const bg = bgMap[i.severity] || '#FFF8F2';
+    const color = colorMap[i.severity] || 'var(--color-edge)';
+    const bg = bgMap[i.severity] || 'var(--color-surface-alt)';
     const hidden = idx >= KANBAN_FOLD_LIMIT ? ' kanban-card-hidden' : '';
     return `<div class="kanban-card${hidden}" style="border-color:${color};background:${bg}" data-id="${i.id}">
       <div class="card-id">${i.id}</div>
@@ -534,16 +585,21 @@ function renderFilesSection(t) {
   const files = t.files || {};
   const create = files.create || [];
   const modify = files.modify || [];
-  const test = files.test || [];
-  const total = create.length + modify.length + test.length;
+  const total = create.length + modify.length;
   if (total === 0) return '';
 
   let inner = '';
   if (modify.length) inner += `<div class="files-group"><span class="files-label">modify:</span> ${modify.join(', ')}</div>`;
   if (create.length) inner += `<div class="files-group"><span class="files-label">create:</span> ${create.join(', ')}</div>`;
-  if (test.length) inner += `<div class="files-group"><span class="files-label">test:</span> ${test.join(', ')}</div>`;
 
   return `<details class="files-section"><summary>files (${total})</summary>${inner}</details>`;
+}
+
+function renderTestSection(t) {
+  const test = t.test || [];
+  if (!test.length) return '';
+  const entries = test.map((entry) => `<div class="files-group"><span class="files-label">test:</span> ${esc(entry)}</div>`).join('');
+  return `<details class="files-section"><summary>test (${test.length})</summary>${entries}</details>`;
 }
 
 function renderIssueFiles(i) {

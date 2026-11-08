@@ -6,3 +6,13 @@
 - 02:23 feat: unify task and issue show commands
 - 18:40 fix: keep id and title first in show output
 - 19:20 fix: parse heredoc writes in the guard instead of treating the raw command as a path
+- 20:57 fix: match declared directory scope as a path prefix in the guard
+
+## 2026-10-20
+- 23:26 fix: Use the declared tsx runner for task-scoped JavaScript tests
+
+## 2026-11-07
+- 00:33 fix: Restore dashboard dependency graph behavior
+
+## 2026-11-08
+- 18:43 Merge branch 'feature/prompt' into beta

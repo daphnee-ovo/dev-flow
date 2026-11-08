@@ -139,7 +139,6 @@ pub fn build_v1_router() -> Router<AppState> {
         .route("/events", get(handle_sse_v1))
 }
 
-
 // ─── Error Types ─────────────────────────────────────────────────────────────
 
 #[derive(Serialize)]
@@ -196,26 +195,106 @@ async fn handle_discovery() -> Json<DiscoveryResponse> {
         name: "dev-flow",
         api_version: "v1",
         endpoints: vec![
-            EndpointInfo { method: "GET", path: "/api/v1/", description: "API self-description" },
-            EndpointInfo { method: "GET", path: "/api/v1/status", description: "Get project status" },
-            EndpointInfo { method: "PATCH", path: "/api/v1/status", description: "Update status fields" },
-            EndpointInfo { method: "GET", path: "/api/v1/tasks", description: "List tasks" },
-            EndpointInfo { method: "POST", path: "/api/v1/tasks", description: "Create task" },
-            EndpointInfo { method: "GET", path: "/api/v1/tasks/:id", description: "Get task detail" },
-            EndpointInfo { method: "PATCH", path: "/api/v1/tasks/:id", description: "Update task" },
-            EndpointInfo { method: "DELETE", path: "/api/v1/tasks/:id", description: "Delete task" },
-            EndpointInfo { method: "GET", path: "/api/v1/issues", description: "List issues" },
-            EndpointInfo { method: "POST", path: "/api/v1/issues", description: "Create issue" },
-            EndpointInfo { method: "GET", path: "/api/v1/issues/:id", description: "Get issue detail" },
-            EndpointInfo { method: "PATCH", path: "/api/v1/issues/:id", description: "Update issue" },
-            EndpointInfo { method: "DELETE", path: "/api/v1/issues/:id", description: "Delete issue" },
-            EndpointInfo { method: "GET", path: "/api/v1/docs", description: "List documents" },
-            EndpointInfo { method: "GET", path: "/api/v1/docs/:name", description: "Get document content" },
-            EndpointInfo { method: "PUT", path: "/api/v1/docs/:name", description: "Create/update document" },
-            EndpointInfo { method: "GET", path: "/api/v1/changelog", description: "Get changelog" },
-            EndpointInfo { method: "POST", path: "/api/v1/changelog", description: "Add changelog entry" },
-            EndpointInfo { method: "GET", path: "/api/v1/version", description: "Get project version" },
-            EndpointInfo { method: "GET", path: "/api/v1/events", description: "SSE event stream" },
+            EndpointInfo {
+                method: "GET",
+                path: "/api/v1/",
+                description: "API self-description",
+            },
+            EndpointInfo {
+                method: "GET",
+                path: "/api/v1/status",
+                description: "Get project status",
+            },
+            EndpointInfo {
+                method: "PATCH",
+                path: "/api/v1/status",
+                description: "Update status fields",
+            },
+            EndpointInfo {
+                method: "GET",
+                path: "/api/v1/tasks",
+                description: "List tasks",
+            },
+            EndpointInfo {
+                method: "POST",
+                path: "/api/v1/tasks",
+                description: "Create task",
+            },
+            EndpointInfo {
+                method: "GET",
+                path: "/api/v1/tasks/:id",
+                description: "Get task detail",
+            },
+            EndpointInfo {
+                method: "PATCH",
+                path: "/api/v1/tasks/:id",
+                description: "Update task",
+            },
+            EndpointInfo {
+                method: "DELETE",
+                path: "/api/v1/tasks/:id",
+                description: "Delete task",
+            },
+            EndpointInfo {
+                method: "GET",
+                path: "/api/v1/issues",
+                description: "List issues",
+            },
+            EndpointInfo {
+                method: "POST",
+                path: "/api/v1/issues",
+                description: "Create issue",
+            },
+            EndpointInfo {
+                method: "GET",
+                path: "/api/v1/issues/:id",
+                description: "Get issue detail",
+            },
+            EndpointInfo {
+                method: "PATCH",
+                path: "/api/v1/issues/:id",
+                description: "Update issue",
+            },
+            EndpointInfo {
+                method: "DELETE",
+                path: "/api/v1/issues/:id",
+                description: "Delete issue",
+            },
+            EndpointInfo {
+                method: "GET",
+                path: "/api/v1/docs",
+                description: "List documents",
+            },
+            EndpointInfo {
+                method: "GET",
+                path: "/api/v1/docs/:name",
+                description: "Get document content",
+            },
+            EndpointInfo {
+                method: "PUT",
+                path: "/api/v1/docs/:name",
+                description: "Create/update document",
+            },
+            EndpointInfo {
+                method: "GET",
+                path: "/api/v1/changelog",
+                description: "Get changelog",
+            },
+            EndpointInfo {
+                method: "POST",
+                path: "/api/v1/changelog",
+                description: "Add changelog entry",
+            },
+            EndpointInfo {
+                method: "GET",
+                path: "/api/v1/version",
+                description: "Get project version",
+            },
+            EndpointInfo {
+                method: "GET",
+                path: "/api/v1/events",
+                description: "SSE event stream",
+            },
         ],
     })
 }
@@ -245,7 +324,9 @@ struct StatusPatchBody {
     goals_major: Option<String>,
 }
 
-async fn handle_get_status(State(state): State<AppState>) -> Result<Json<StatusResponse>, ApiError> {
+async fn handle_get_status(
+    State(state): State<AppState>,
+) -> Result<Json<StatusResponse>, ApiError> {
     let doc_root = state.doc_root.clone();
     tokio::task::spawn_blocking(move || get_status_data(&doc_root))
         .await
@@ -260,7 +341,10 @@ fn get_status_data(doc_root: &Path) -> Result<StatusResponse, ApiError> {
     }
 
     let get_field = |key: &str| -> String {
-        yaml::get(&status_file, key).ok().flatten().unwrap_or_default()
+        yaml::get(&status_file, key)
+            .ok()
+            .flatten()
+            .unwrap_or_default()
     };
 
     let version = crate::core::version::read_current().unwrap_or_default();
@@ -306,8 +390,7 @@ fn patch_status(doc_root: &Path, body: StatusPatchBody) -> Result<Json<StatusRes
                 allowed_phases.join(", ")
             )));
         }
-        yaml::set(&status_file, "phase", &upper)
-            .map_err(|e| ApiError::Internal(e.to_string()))?;
+        yaml::set(&status_file, "phase", &upper).map_err(|e| ApiError::Internal(e.to_string()))?;
     }
 
     if let Some(ref mode) = body.mode {
@@ -318,8 +401,7 @@ fn patch_status(doc_root: &Path, body: StatusPatchBody) -> Result<Json<StatusRes
                 allowed_modes.join(", ")
             )));
         }
-        yaml::set(&status_file, "mode", mode)
-            .map_err(|e| ApiError::Internal(e.to_string()))?;
+        yaml::set(&status_file, "mode", mode).map_err(|e| ApiError::Internal(e.to_string()))?;
     }
 
     if let Some(ref exec_mode) = body.exec_mode {
@@ -328,8 +410,7 @@ fn patch_status(doc_root: &Path, body: StatusPatchBody) -> Result<Json<StatusRes
     }
 
     if let Some(ref name) = body.name {
-        yaml::set(&status_file, "name", name)
-            .map_err(|e| ApiError::Internal(e.to_string()))?;
+        yaml::set(&status_file, "name", name).map_err(|e| ApiError::Internal(e.to_string()))?;
     }
 
     if let Some(ref goals_minor) = body.goals_minor {
@@ -372,13 +453,13 @@ struct TaskItemResponse {
     done_when: Vec<String>,
     refs: String,
     files: TaskFilesResponse,
+    test: Vec<String>,
 }
 
 #[derive(Serialize)]
 struct TaskFilesResponse {
     create: Vec<String>,
     modify: Vec<String>,
-    test: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -400,6 +481,8 @@ struct TaskCreateBody {
     #[serde(default)]
     files: Option<TaskFilesInput>,
     #[serde(default)]
+    test: Vec<String>,
+    #[serde(default)]
     depends_on: Vec<String>,
     #[serde(default)]
     parallel: bool,
@@ -413,8 +496,6 @@ struct TaskFilesInput {
     create: Vec<String>,
     #[serde(default)]
     modify: Vec<String>,
-    #[serde(default)]
-    test: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -429,6 +510,8 @@ struct TaskPatchBody {
     refs: Option<String>,
     #[allow(dead_code)]
     files: Option<TaskFilesInput>,
+    #[allow(dead_code)]
+    test: Option<Vec<String>>,
     #[allow(dead_code)]
     depends_on: Option<Vec<String>>,
     #[allow(dead_code)]
@@ -472,8 +555,8 @@ fn list_tasks(doc_root: &Path, query: &TaskListQuery) -> Result<TaskListResponse
                 files: TaskFilesResponse {
                     create: t.files.create,
                     modify: t.files.modify,
-                    test: t.files.test,
                 },
+                test: t.test,
             }
         })
         .collect();
@@ -536,7 +619,9 @@ fn create_task(
     body: TaskCreateBody,
 ) -> Result<(StatusCode, Json<TaskItemResponse>), ApiError> {
     if body.title.trim().is_empty() {
-        return Err(ApiError::Validation("Field 'title' is required".to_string()));
+        return Err(ApiError::Validation(
+            "Field 'title' is required".to_string(),
+        ));
     }
 
     let valid_types = ["feat", "fix", "refactor", "docs", "perf", "test", "style"];
@@ -578,7 +663,7 @@ fn create_task(
         refs: body.refs.clone(),
         files_create: files.create.clone(),
         files_modify: files.modify.clone(),
-        files_test: files.test.clone(),
+        test: body.test.clone(),
         depends_on: body.depends_on.clone(),
         parallel: body.parallel,
         complexity: body.complexity.clone(),
@@ -588,15 +673,17 @@ fn create_task(
     let ids = crate::commands::task::create_task_batch(records)
         .map_err(|e| ApiError::Internal(e.to_string()))?;
 
-    let id = ids.into_iter().next().ok_or_else(|| {
-        ApiError::Internal("Task creation returned no ID".to_string())
-    })?;
+    let id = ids
+        .into_iter()
+        .next()
+        .ok_or_else(|| ApiError::Internal("Task creation returned no ID".to_string()))?;
 
     // Read back the created task
     let all = get_all_task_details(doc_root);
-    let detail = all.into_iter().find(|t| t.id == id).ok_or_else(|| {
-        ApiError::Internal("Created task not found after creation".to_string())
-    })?;
+    let detail = all
+        .into_iter()
+        .find(|t| t.id == id)
+        .ok_or_else(|| ApiError::Internal("Created task not found after creation".to_string()))?;
 
     Ok((
         StatusCode::CREATED,
@@ -613,8 +700,8 @@ fn create_task(
             files: TaskFilesResponse {
                 create: detail.files.create,
                 modify: detail.files.modify,
-                test: detail.files.test,
             },
+            test: detail.test,
         }),
     ))
 }
@@ -634,9 +721,10 @@ fn get_task(doc_root: &Path, id: &str) -> Result<TaskItemResponse, ApiError> {
     let normalized = item_id::normalize_full(id);
     let active_claims = crate::core::claim::get_active_claims(doc_root);
     let all = get_all_task_details(doc_root);
-    let detail = all.into_iter().find(|t| t.id == normalized).ok_or_else(|| {
-        ApiError::NotFound(format!("Task {} not found", id))
-    })?;
+    let detail = all
+        .into_iter()
+        .find(|t| t.id == normalized)
+        .ok_or_else(|| ApiError::NotFound(format!("Task {} not found", id)))?;
 
     let short = item_id::normalize_short(&detail.id);
     let status = if detail.status == "pending" && active_claims.contains(&short) {
@@ -658,8 +746,8 @@ fn get_task(doc_root: &Path, id: &str) -> Result<TaskItemResponse, ApiError> {
         files: TaskFilesResponse {
             create: detail.files.create,
             modify: detail.files.modify,
-            test: detail.files.test,
         },
+        test: detail.test,
     })
 }
 
@@ -675,19 +763,21 @@ async fn handle_patch_task(
         .map(Json)
 }
 
-fn patch_task(doc_root: &Path, id: &str, body: TaskPatchBody) -> Result<TaskItemResponse, ApiError> {
+fn patch_task(
+    doc_root: &Path,
+    id: &str,
+    body: TaskPatchBody,
+) -> Result<TaskItemResponse, ApiError> {
     let normalized = item_id::normalize_full(id);
 
     // Handle status transitions
     if let Some(ref status) = body.status {
         match status.as_str() {
             "done" => {
-                super::server::task_done(doc_root, &normalized)
-                    .map_err(ApiError::Validation)?;
+                super::server::task_done(doc_root, &normalized).map_err(ApiError::Validation)?;
             }
             "pending" => {
-                super::server::task_reopen(doc_root, &normalized)
-                    .map_err(ApiError::Validation)?;
+                super::server::task_reopen(doc_root, &normalized).map_err(ApiError::Validation)?;
             }
             other => {
                 return Err(ApiError::Validation(format!(
@@ -753,8 +843,7 @@ fn delete_task(doc_root: &Path, id: &str) -> Result<StatusCode, ApiError> {
                 let _ = fs::remove_file(path);
             } else {
                 let updated = update_frontmatter_nums(&new_content);
-                fs::write(path, updated)
-                    .map_err(|e| ApiError::Internal(e.to_string()))?;
+                fs::write(path, updated).map_err(|e| ApiError::Internal(e.to_string()))?;
             }
 
             return Ok(StatusCode::NO_CONTENT);
@@ -940,7 +1029,9 @@ fn create_issue(
     body: IssueCreateBody,
 ) -> Result<(StatusCode, Json<IssueItemResponse>), ApiError> {
     if body.title.trim().is_empty() {
-        return Err(ApiError::Validation("Field 'title' is required".to_string()));
+        return Err(ApiError::Validation(
+            "Field 'title' is required".to_string(),
+        ));
     }
 
     let valid_severities = ["P0", "P1", "P2"];
@@ -977,18 +1068,19 @@ fn create_issue(
         files_create: files.create,
     };
 
-    let ids = create_issue_batch(vec![record])
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let ids = create_issue_batch(vec![record]).map_err(|e| ApiError::Internal(e.to_string()))?;
 
-    let id = ids.into_iter().next().ok_or_else(|| {
-        ApiError::Internal("Issue creation returned no ID".to_string())
-    })?;
+    let id = ids
+        .into_iter()
+        .next()
+        .ok_or_else(|| ApiError::Internal("Issue creation returned no ID".to_string()))?;
 
     // Read back
     let all = get_all_issue_details(doc_root);
-    let detail = all.into_iter().find(|i| i.id == id).ok_or_else(|| {
-        ApiError::Internal("Created issue not found after creation".to_string())
-    })?;
+    let detail = all
+        .into_iter()
+        .find(|i| i.id == id)
+        .ok_or_else(|| ApiError::Internal("Created issue not found after creation".to_string()))?;
 
     Ok((
         StatusCode::CREATED,
@@ -1001,7 +1093,11 @@ fn create_issue(
             description: detail.description,
             reproduce: detail.reproduce,
             source: detail.source,
-            fix: if detail.fix.is_empty() { None } else { Some(detail.fix) },
+            fix: if detail.fix.is_empty() {
+                None
+            } else {
+                Some(detail.fix)
+            },
             files: IssueFilesResponse {
                 create: detail.files_create,
                 modify: detail.files_modify,
@@ -1025,9 +1121,10 @@ fn get_issue(doc_root: &Path, id: &str) -> Result<IssueItemResponse, ApiError> {
     let normalized = item_id::normalize_full(id);
     let active_claims = crate::core::claim::get_active_claims(doc_root);
     let all = get_all_issue_details(doc_root);
-    let detail = all.into_iter().find(|i| i.id == normalized).ok_or_else(|| {
-        ApiError::NotFound(format!("Issue {} not found", id))
-    })?;
+    let detail = all
+        .into_iter()
+        .find(|i| i.id == normalized)
+        .ok_or_else(|| ApiError::NotFound(format!("Issue {} not found", id)))?;
 
     let short = item_id::normalize_short(&detail.id);
     let status = if detail.status == "open" && active_claims.contains(&short) {
@@ -1045,7 +1142,11 @@ fn get_issue(doc_root: &Path, id: &str) -> Result<IssueItemResponse, ApiError> {
         description: detail.description,
         reproduce: detail.reproduce,
         source: detail.source,
-        fix: if detail.fix.is_empty() { None } else { Some(detail.fix) },
+        fix: if detail.fix.is_empty() {
+            None
+        } else {
+            Some(detail.fix)
+        },
         files: IssueFilesResponse {
             create: detail.files_create,
             modify: detail.files_modify,
@@ -1065,7 +1166,11 @@ async fn handle_patch_issue(
         .map(Json)
 }
 
-fn patch_issue(doc_root: &Path, id: &str, body: IssuePatchBody) -> Result<IssueItemResponse, ApiError> {
+fn patch_issue(
+    doc_root: &Path,
+    id: &str,
+    body: IssuePatchBody,
+) -> Result<IssueItemResponse, ApiError> {
     let normalized = item_id::normalize_full(id);
 
     if let Some(ref status) = body.status {
@@ -1075,8 +1180,7 @@ fn patch_issue(doc_root: &Path, id: &str, body: IssuePatchBody) -> Result<IssueI
                     .map_err(ApiError::Validation)?;
             }
             "open" => {
-                super::server::issue_reopen(doc_root, &normalized)
-                    .map_err(ApiError::Validation)?;
+                super::server::issue_reopen(doc_root, &normalized).map_err(ApiError::Validation)?;
             }
             other => {
                 return Err(ApiError::Validation(format!(
@@ -1115,15 +1219,13 @@ fn delete_issue(doc_root: &Path, id: &str) -> Result<StatusCode, ApiError> {
         return Err(ApiError::NotFound(format!("Issue {} not found", id)));
     }
 
-    let entries = fs::read_dir(&issue_dir)
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let entries = fs::read_dir(&issue_dir).map_err(|e| ApiError::Internal(e.to_string()))?;
 
     let all_files: Vec<PathBuf> = entries
         .flatten()
         .filter(|e| {
             let name = e.file_name().to_string_lossy().to_string();
-            name.ends_with(".md")
-                && (name.starts_with("issue_") || name.starts_with("closed_"))
+            name.ends_with(".md") && (name.starts_with("issue_") || name.starts_with("closed_"))
         })
         .map(|e| e.path())
         .collect();
@@ -1148,8 +1250,7 @@ fn delete_issue(doc_root: &Path, id: &str) -> Result<StatusCode, ApiError> {
                 let _ = fs::remove_file(path);
             } else {
                 let updated = update_frontmatter_nums(&new_content);
-                fs::write(path, updated)
-                    .map_err(|e| ApiError::Internal(e.to_string()))?;
+                fs::write(path, updated).map_err(|e| ApiError::Internal(e.to_string()))?;
             }
 
             return Ok(StatusCode::NO_CONTENT);
@@ -1231,14 +1332,20 @@ async fn handle_get_doc(
     let path = state.doc_root.join(&filename);
 
     if !path.exists() {
-        return Err(ApiError::NotFound(format!("Document '{}' does not exist", name)));
+        return Err(ApiError::NotFound(format!(
+            "Document '{}' does not exist",
+            name
+        )));
     }
 
-    let content = fs::read_to_string(&path)
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let content = fs::read_to_string(&path).map_err(|e| ApiError::Internal(e.to_string()))?;
     let size = content.len() as u64;
 
-    Ok(Json(DocContentResponse { name, content, size }))
+    Ok(Json(DocContentResponse {
+        name,
+        content,
+        size,
+    }))
 }
 
 async fn handle_put_doc(
@@ -1257,8 +1364,7 @@ async fn handle_put_doc(
     let filename = format!("{}.md", name.to_uppercase());
     let path = state.doc_root.join(&filename);
 
-    fs::write(&path, &body.content)
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    fs::write(&path, &body.content).map_err(|e| ApiError::Internal(e.to_string()))?;
 
     let size = body.content.len() as u64;
     Ok(Json(DocContentResponse {
@@ -1286,13 +1392,14 @@ struct ChangelogAddResponse {
     entry: String,
 }
 
-async fn handle_get_changelog(State(state): State<AppState>) -> Result<Json<ChangelogResponse>, ApiError> {
+async fn handle_get_changelog(
+    State(state): State<AppState>,
+) -> Result<Json<ChangelogResponse>, ApiError> {
     let path = state.doc_root.join("CHANGELOG.md");
     if !path.exists() {
         return Err(ApiError::NotFound("CHANGELOG.md not found".to_string()));
     }
-    let content = fs::read_to_string(&path)
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let content = fs::read_to_string(&path).map_err(|e| ApiError::Internal(e.to_string()))?;
     Ok(Json(ChangelogResponse { content }))
 }
 
@@ -1323,19 +1430,13 @@ fn add_changelog_entry(
 
     if !path.exists() {
         let content = format!("# Changelog\n\n## {}\n{}\n", today, entry);
-        fs::write(&path, content)
-            .map_err(|e| ApiError::Internal(e.to_string()))?;
+        fs::write(&path, content).map_err(|e| ApiError::Internal(e.to_string()))?;
     } else {
-        let content = fs::read_to_string(&path)
-            .map_err(|e| ApiError::Internal(e.to_string()))?;
+        let content = fs::read_to_string(&path).map_err(|e| ApiError::Internal(e.to_string()))?;
 
         let today_header = format!("## {}", today);
         let new_content = if content.contains(&today_header) {
-            content.replacen(
-                &today_header,
-                &format!("{}\n{}", today_header, entry),
-                1,
-            )
+            content.replacen(&today_header, &format!("{}\n{}", today_header, entry), 1)
         } else {
             // Insert new date section after the title
             let insert_pos = content.find("\n\n").unwrap_or(content.len());
@@ -1352,8 +1453,7 @@ fn add_changelog_entry(
             )
         };
 
-        fs::write(&path, new_content)
-            .map_err(|e| ApiError::Internal(e.to_string()))?;
+        fs::write(&path, new_content).map_err(|e| ApiError::Internal(e.to_string()))?;
     }
 
     Ok((
@@ -1402,7 +1502,9 @@ fn sse_event_from_broadcast(
 async fn handle_sse_v1(
     State(state): State<AppState>,
 ) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
-    state.connections.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    state
+        .connections
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let connections = state.connections.clone();
 
     let rx = state.notify_tx.subscribe();
@@ -1471,8 +1573,7 @@ fn get_all_issue_details(doc_root: &Path) -> Vec<IssueDetail> {
         .filter_map(|e| e.ok())
         .filter(|e| {
             let name = e.file_name().to_string_lossy().to_string();
-            name.ends_with(".md")
-                && (name.starts_with("issue_") || name.starts_with("closed_"))
+            name.ends_with(".md") && (name.starts_with("issue_") || name.starts_with("closed_"))
         })
         .collect();
     entries.sort_by_key(|e| e.file_name());
@@ -1544,14 +1645,12 @@ fn parse_issues_detail(content: &str, file_source: &str) -> Vec<IssueDetail> {
                 fix = extract_field_value(sub);
                 last_field = "fix";
             } else if sub.starts_with("- files_modify:") {
-                files_modify = parse_inline_list_api(
-                    sub.split_once(':').map(|(_, v)| v).unwrap_or(""),
-                );
+                files_modify =
+                    parse_inline_list_api(sub.split_once(':').map(|(_, v)| v).unwrap_or(""));
                 last_field = "";
             } else if sub.starts_with("- files_create:") {
-                files_create = parse_inline_list_api(
-                    sub.split_once(':').map(|(_, v)| v).unwrap_or(""),
-                );
+                files_create =
+                    parse_inline_list_api(sub.split_once(':').map(|(_, v)| v).unwrap_or(""));
                 last_field = "";
             } else if last_field == "description" {
                 description.push('\n');
@@ -1565,7 +1664,11 @@ fn parse_issues_detail(content: &str, file_source: &str) -> Vec<IssueDetail> {
             id,
             title,
             severity,
-            status: if is_closed { "closed".to_string() } else { "open".to_string() },
+            status: if is_closed {
+                "closed".to_string()
+            } else {
+                "open".to_string()
+            },
             location,
             description,
             reproduce,
@@ -1626,8 +1729,7 @@ fn remove_entry_from_content(content: &str, id: &str) -> String {
     for line in &lines {
         let trimmed = line.trim();
         if (trimmed.starts_with("- [ ]") || trimmed.starts_with("- [x]"))
-            && (line.contains(&format!("{}:", id))
-                || line.contains(&format!("{}：", id)))
+            && (line.contains(&format!("{}:", id)) || line.contains(&format!("{}：", id)))
         {
             skip = true;
             continue;
@@ -1683,15 +1785,13 @@ fn update_issue_field(doc_root: &Path, id: &str, field: &str, value: &str) -> Re
         return Err(ApiError::NotFound(format!("Issue {} not found", id)));
     }
 
-    let entries = fs::read_dir(&issue_dir)
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let entries = fs::read_dir(&issue_dir).map_err(|e| ApiError::Internal(e.to_string()))?;
 
     let all_files: Vec<PathBuf> = entries
         .flatten()
         .filter(|e| {
             let name = e.file_name().to_string_lossy().to_string();
-            name.ends_with(".md")
-                && (name.starts_with("issue_") || name.starts_with("closed_"))
+            name.ends_with(".md") && (name.starts_with("issue_") || name.starts_with("closed_"))
         })
         .map(|e| e.path())
         .collect();
@@ -1704,16 +1804,14 @@ fn update_issue_field(doc_root: &Path, id: &str, field: &str, value: &str) -> Re
 
             let new_content = super::server::replace_field_in_entry(&content, id, field, value);
             if new_content != content {
-                fs::write(path, new_content)
-                    .map_err(|e| ApiError::Internal(e.to_string()))?;
+                fs::write(path, new_content).map_err(|e| ApiError::Internal(e.to_string()))?;
                 return Ok(());
             }
 
             // Field not found, try inserting
             let new_content = super::server::insert_field_in_entry(&content, id, field, value);
             if new_content != content {
-                fs::write(path, new_content)
-                    .map_err(|e| ApiError::Internal(e.to_string()))?;
+                fs::write(path, new_content).map_err(|e| ApiError::Internal(e.to_string()))?;
                 return Ok(());
             }
         }

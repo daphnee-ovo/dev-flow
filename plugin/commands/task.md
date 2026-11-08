@@ -82,22 +82,23 @@ Main agent directly:
 Get format via `dow task schema`. Create via `dow task create`.
 
 Task file scope uses one nested JSON object. `create` and `modify` are
-individually optional, but at least one must contain a non-empty path;
-`test` is optional:
+individually optional, but at least one must contain a non-empty path; `test`
+is optional and lists test file paths or shell commands:
 
 ```bash
 dow task create --title "Add auth" --type feat --priority P1 --refs user-request \
-  --files '{"modify":["src/auth.rs"],"test":["tests/auth.rs"]}' \
+  --files '{"modify":["src/auth.rs"]}' \
+  --test "tests/auth.rs,bash tests/auth_e2e.sh" \
   --depends-on "" --complexity S --done-when "auth works"
 ```
 
-For stdin JSON, put the same object under the top-level `files` key. The
-legacy `files_modify`/`files_create`/`files_test` fields and `--files-*` flags
-are not accepted.
+For stdin JSON, put the file scope under the `files` key and the test list under
+the `test` key. The legacy `files_modify`/`files_create`/`files_test` fields and
+`--files-*` flags are not accepted.
 
 **Batch creation**: pipe a JSON array to stdin to create multiple tasks at once:
 ```bash
-echo '[{"title":"Task A","type":"feat","priority":"P0","refs":"user-request","files":{"modify":["src/a.rs"]},"depends_on":[],"parallel":false,"complexity":"S","done_when":["Task A is complete"]},{"title":"Task B","type":"fix","priority":"P1","refs":"user-request","files":{"modify":["src/b.rs"]},"depends_on":["TASK-T001"],"parallel":false,"complexity":"S","done_when":["Task B is complete"]}]' | dow task create
+echo '[{"title":"Task A","type":"feat","priority":"P0","refs":"user-request","files":{"modify":["src/a.rs"]},"test":["tests/a.rs"],"depends_on":[],"parallel":false,"complexity":"S","done_when":["Task A is complete"]},{"title":"Task B","type":"fix","priority":"P1","refs":"user-request","files":{"modify":["src/b.rs"]},"depends_on":["TASK-T001"],"parallel":false,"complexity":"S","done_when":["Task B is complete"]}]' | dow task create
 ```
 This is the preferred method when decomposing multiple tasks — one command instead of N.
 
@@ -112,7 +113,7 @@ dow task update T001 --files '{"modify":["+new.rs","-old.rs"]}'
 dow task update T001 --done-when "+新验收标准"
 ```
 Without `+`/`-` prefix = full replacement. Applies to the nested `files`
-categories, `depends_on`, and `done_when`.
+categories, `test`, `depends_on`, and `done_when`.
 
 ## After Completion
 
@@ -122,7 +123,7 @@ categories, `depends_on`, and `done_when`.
 
 When a Task is completed during DEV, dow task done TASK-ID first runs
 dow test TASK-ID. A failed test or failed prerequisite leaves the Task
-checkbox and filename unchanged. An empty files.test list passes. For
+checkbox and filename unchanged. An empty `test` list passes. For
 multiple IDs, processing is sequential; earlier successful IDs remain done if
 a later ID fails.
 

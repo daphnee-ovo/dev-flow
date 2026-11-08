@@ -25,7 +25,7 @@ dow test TASK-ID
 ```
 
 `dow test TASK-ID` reads the matching Task from both active `task_*` and
-completed `done_task_*` files, then runs its `files.test`. An empty test list is
+completed `done_task_*` files, then runs its `test` entries. An empty list is
 `PASS`. Paths are relative to `project_root`.
 
 ## Configuration

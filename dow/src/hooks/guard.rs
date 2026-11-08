@@ -570,15 +570,20 @@ fn check_agent_file_access(
             match parsed.kind {
                 crate::core::item_id::ItemKind::Task => {
                     if let Some(task) = all_tasks.iter().find(|t| t.id == full_id) {
-                        for f in task
-                            .files
-                            .create
-                            .iter()
-                            .chain(task.files.modify.iter())
-                            .chain(task.files.test.iter())
-                        {
+                        for f in task.files.create.iter().chain(task.files.modify.iter()) {
                             if !f.is_empty() {
                                 allowed_files.push(f.clone());
+                            }
+                        }
+                        // Only file-path test entries widen the write scope;
+                        // shell command entries are not filesystem paths.
+                        for f in task.test.iter() {
+                            if f.is_empty() || crate::commands::task::is_test_command(f) {
+                                continue;
+                            }
+                            let f = crate::commands::task::strip_test_prefix(f);
+                            if !f.is_empty() {
+                                allowed_files.push(f.to_string());
                             }
                         }
                     }

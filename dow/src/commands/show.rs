@@ -53,6 +53,7 @@ const TASK_FIELDS: &[&str] = &[
     "parallel",
     "done_when",
     "files",
+    "test",
 ];
 const ISSUE_FIELDS: &[&str] = &[
     "id",
@@ -112,7 +113,10 @@ pub fn run(
 
     for parsed in parsed_ids {
         let id = parsed.full();
-        let include_files = verbose || fields.as_ref().is_some_and(|set| set.contains("files"));
+        let include_files = verbose
+            || fields
+                .as_ref()
+                .is_some_and(|set| set.contains("files") || set.contains("test"));
         let value = match parsed.kind {
             ItemKind::Task => crate::commands::task::show_value(&id, include_files)?,
             ItemKind::Issue => crate::commands::issue::show_value(&id, include_files)?,
@@ -210,6 +214,7 @@ fn select_fields(
         match kind {
             ItemKind::Task => {
                 selected.insert("files");
+                selected.insert("test");
             }
             ItemKind::Issue => {
                 selected.insert("location");
@@ -240,6 +245,7 @@ fn print_human(kind: ItemKind, value: &Value) {
                 "parallel",
                 "done_when",
                 "files",
+                "test",
             ] {
                 if let Some(field_value) = value.get(field) {
                     print_task_field(field, field_value);
@@ -301,7 +307,7 @@ fn print_task_field(field: &str, value: &Value) {
         }
         "files" => {
             println!("  files:");
-            for field in ["create", "modify", "test"] {
+            for field in ["create", "modify"] {
                 let items = value
                     .get(field)
                     .and_then(Value::as_array)
@@ -312,6 +318,17 @@ fn print_task_field(field: &str, value: &Value) {
                     field,
                     items.iter().map(display_value).collect::<Vec<_>>()
                 );
+            }
+        }
+        "test" => {
+            println!("  test:");
+            let items = value.as_array().cloned().unwrap_or_default();
+            if items.is_empty() {
+                println!("    []");
+            } else {
+                for item in items {
+                    println!("    - {}", display_value(&item));
+                }
             }
         }
         _ => println!("  {}: {}", field, display_value(value)),

@@ -115,7 +115,7 @@ struct TaskInput {
     refs: String,
     files_modify: Vec<String>,
     files_create: Vec<String>,
-    files_test: Vec<String>,
+    test: Vec<String>,
     depends_on: Vec<String>,
     parallel: bool,
     complexity: String,
@@ -128,6 +128,7 @@ struct TaskCreateCandidate {
     priority: Option<String>,
     refs: Option<String>,
     files: Option<TaskFilesInput>,
+    test: Option<Vec<String>>,
     depends_on: Option<Vec<String>>,
     parallel: Option<bool>,
     complexity: Option<String>,
@@ -139,7 +140,6 @@ struct TaskCreateCandidate {
 struct TaskFilesInput {
     create: Option<Vec<String>>,
     modify: Option<Vec<String>>,
-    test: Option<Vec<String>>,
 }
 
 #[derive(Serialize)]
@@ -161,6 +161,7 @@ pub(crate) struct TaskDetail {
     pub(crate) status: String,
     pub(crate) refs: String,
     pub(crate) files: TaskFiles,
+    pub(crate) test: Vec<String>,
     pub(crate) depends_on: Vec<String>,
     pub(crate) parallel: bool,
     pub(crate) complexity: String,
@@ -172,7 +173,6 @@ pub(crate) struct TaskDetail {
 pub(crate) struct TaskFiles {
     pub(crate) create: Vec<String>,
     pub(crate) modify: Vec<String>,
-    pub(crate) test: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -189,6 +189,8 @@ struct TaskShowOutput {
     done_when: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     files: Option<TaskFiles>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    test: Option<Vec<String>>,
 }
 
 struct BraceGroup {
@@ -351,7 +353,6 @@ fn resolve_create_input(args: TaskCreateArgs) -> Result<Vec<TaskInput>, DowError
             2,
         ));
     }
-
     if let Some(stdin_data) = stdin_data {
         return parse_task_create_stdin(&stdin_data);
     }
@@ -366,6 +367,7 @@ fn resolve_create_input(args: TaskCreateArgs) -> Result<Vec<TaskInput>, DowError
         priority,
         refs,
         files,
+        test,
         depends_on,
         parallel,
         complexity,
@@ -382,11 +384,12 @@ fn resolve_create_input(args: TaskCreateArgs) -> Result<Vec<TaskInput>, DowError
             Some(value) => parse_task_files_arg_value(&value, "files", &mut errors),
             None => {
                 errors.push(
-                    "--files is required (JSON: files; expected a JSON object with create/modify/test arrays)",
+                    "--files is required (JSON: files; expected a JSON object with create/modify arrays)",
                 );
                 None
             }
         },
+        test: test.map(|value| split_comma(&Some(value))),
         depends_on: depends_on.map(|value| split_comma(&Some(value))).or_else(|| {
             errors.push("depends_on (CLI: --depends-on): missing; pass comma-separated task IDs or an empty value");
             None
@@ -462,6 +465,7 @@ fn task_create_from_json(
             "priority",
             "refs",
             "files",
+            "test",
             "depends_on",
             "parallel",
             "complexity",
@@ -475,11 +479,15 @@ fn task_create_from_json(
         Some(value) => parse_task_files_value(value, &field_path(path, "files"), errors),
         None => {
             errors.push(format!(
-                "{}: missing (expected an object with create/modify/test arrays)",
+                "{}: missing (expected an object with create/modify arrays)",
                 field_path(path, "files")
             ));
             None
         }
+    };
+    let test = match object.get("test") {
+        Some(_) => Some(required_string_array(object, "test", path, errors)?),
+        None => None,
     };
     let candidate = TaskCreateCandidate {
         title: required_string(object, "title", path, errors),
@@ -487,6 +495,7 @@ fn task_create_from_json(
         priority: required_string(object, "priority", path, errors),
         refs: required_string(object, "refs", path, errors),
         files,
+        test,
         depends_on: required_string_array(object, "depends_on", path, errors),
         parallel: required_bool(object, "parallel", path, errors),
         complexity: required_string(object, "complexity", path, errors),
@@ -502,6 +511,7 @@ fn has_any_task_create_flag(args: &TaskCreateArgs) -> bool {
         || args.priority.is_some()
         || args.refs.is_some()
         || args.files.is_some()
+        || args.test.is_some()
         || args.depends_on.is_some()
         || args.complexity.is_some()
         || args.done_when.is_some()
@@ -587,12 +597,11 @@ fn parse_task_files_value(
     errors: &mut ValidationErrors,
 ) -> Option<TaskFilesInput> {
     let object = object(value, path, errors)?;
-    unknown_fields(object, &["create", "modify", "test"], path, errors);
+    unknown_fields(object, &["create", "modify"], path, errors);
     let before = errors.len();
     let files = TaskFilesInput {
         create: optional_string_array(object, "create", path, errors),
         modify: optional_string_array(object, "modify", path, errors),
-        test: optional_string_array(object, "test", path, errors),
     };
     if errors.len() == before {
         Some(files)
@@ -608,9 +617,54 @@ fn normalize_task_files(files: &mut TaskFilesInput) {
     if let Some(values) = files.modify.take() {
         files.modify = Some(expand_file_list(values));
     }
-    if let Some(values) = files.test.take() {
-        files.test = Some(expand_file_list(values));
+}
+
+/// Expand brace expressions for entries classified as file paths.
+/// Command entries are left untouched so that shell syntax such as `{a,b}`,
+/// `${VAR}` or `$var` survives unchanged.
+pub(crate) fn normalize_test_list(items: Vec<String>) -> Vec<String> {
+    items
+        .into_iter()
+        .flat_map(|item| {
+            if is_test_command(&item) {
+                vec![item]
+            } else {
+                expand_file_list(vec![item])
+            }
+        })
+        .filter(|item| !item.is_empty())
+        .collect()
+}
+
+/// Classify one `test` entry as a shell command or a test file path.
+///
+/// Explicit prefixes win: `cmd:` forces a command and `file:` forces a path
+/// (both are stripped before execution). Otherwise an entry is treated as a
+/// command when it contains whitespace or shell metacharacters, and as a file
+/// path when it looks like a plain path.
+pub(crate) fn is_test_command(entry: &str) -> bool {
+    let trimmed = entry.trim();
+    if trimmed.starts_with("cmd:") {
+        return true;
     }
+    if trimmed.starts_with("file:") {
+        return false;
+    }
+    // A path with no shell metacharacters is a file even if it has no
+    // extension; everything containing whitespace or shell syntax runs as a
+    // command.
+    !trimmed.is_empty()
+        && trimmed
+            .chars()
+            .any(|c| c.is_whitespace() || "|&;<>$`()*?!~\\\"'".contains(c))
+}
+
+/// Strip an explicit `cmd:` / `file:` prefix from a `test` entry.
+pub(crate) fn strip_test_prefix(entry: &str) -> &str {
+    entry
+        .strip_prefix("cmd:")
+        .or_else(|| entry.strip_prefix("file:"))
+        .unwrap_or(entry)
 }
 
 fn validate_task_file_scope(files: &TaskFilesInput, path: &str, errors: &mut ValidationErrors) {
@@ -667,7 +721,7 @@ fn task_input_from_candidate(
         }
         if candidate.files.is_none() {
             errors.push(format!(
-                "{}: missing; expected an object with create/modify/test arrays",
+                "{}: missing; expected an object with create/modify arrays",
                 field_path(path, "files")
             ));
         }
@@ -710,6 +764,9 @@ fn task_input_from_candidate(
         normalize_task_files(files);
         validate_task_file_scope(files, path, errors);
     }
+    if let Some(test) = candidate.test.as_mut() {
+        *test = normalize_test_list(std::mem::take(test));
+    }
 
     if errors.len() != before {
         return None;
@@ -722,7 +779,7 @@ fn task_input_from_candidate(
         refs: candidate.refs?,
         files_modify: candidate.files.as_ref()?.modify.clone().unwrap_or_default(),
         files_create: candidate.files.as_ref()?.create.clone().unwrap_or_default(),
-        files_test: candidate.files.as_ref()?.test.clone().unwrap_or_default(),
+        test: candidate.test.unwrap_or_default(),
         depends_on: candidate.depends_on?,
         parallel: candidate.parallel?,
         complexity: candidate.complexity?,
@@ -766,8 +823,7 @@ fn validate_complexity(value: &str, path: &str, errors: &mut ValidationErrors) {
     if !valid.contains(&value) {
         errors.push(format!(
             "{}: Invalid complexity '{}'; valid: S/M/L; split oversized work into multiple Tasks",
-            path,
-            value
+            path, value
         ));
     }
 }
@@ -886,10 +942,10 @@ fn format_task_entry(id: &str, task: &TaskInput) -> String {
         "      modify: [{}]",
         format_string_list(&task.files_modify)
     ));
-    lines.push(format!(
-        "      test: [{}]",
-        format_string_list(&task.files_test)
-    ));
+    lines.push("  - test:".to_string());
+    for entry in &task.test {
+        lines.push(format!("      - {}", format_test_entry(entry)));
+    }
     lines.push(format!(
         "  - depends_on: [{}]",
         format_string_list(&task.depends_on)
@@ -917,6 +973,19 @@ fn format_string_list(items: &[String]) -> String {
         .map(|s| format!("\"{}\"", s))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// Render a `test` entry for the task file block list.
+/// Entries are written verbatim unless they carry surrounding whitespace, a
+/// newline or a leading quote, in which case they are JSON-quoted so the
+/// parser can round-trip them.
+fn format_test_entry(item: &str) -> String {
+    let needs_quoting = item.trim() != item || item.contains('\n') || item.starts_with('"');
+    if needs_quoting {
+        serde_json::to_string(item).unwrap_or_else(|_| format!("\"{}\"", item))
+    } else {
+        item.to_string()
+    }
 }
 
 fn count_tasks_in_content(content: &str) -> usize {
@@ -951,6 +1020,7 @@ struct TaskUpdateInput {
     priority: Option<String>,
     refs: Option<String>,
     files: Option<TaskFilesInput>,
+    test: Option<Vec<String>>,
     depends_on: Option<Vec<String>>,
     parallel: Option<bool>,
     complexity: Option<String>,
@@ -964,7 +1034,7 @@ fn update(args: TaskUpdateArgs) -> Result<i32, DowError> {
 
     if !has_any_task_update(&input) {
         errors.push(
-            "no fields to update; provide at least one of title, type, priority, refs, files, depends_on, parallel, complexity, or done_when",
+            "no fields to update; provide at least one of title, type, priority, refs, files, test, depends_on, parallel, complexity, or done_when",
         );
     }
 
@@ -1030,9 +1100,9 @@ fn update(args: TaskUpdateArgs) -> Result<i32, DowError> {
                     refs: input.refs.clone().unwrap_or(detail.refs),
                     files_modify: new_files_modify,
                     files_create: new_files_create,
-                    files_test: match input.files.as_ref().and_then(|files| files.test.clone()) {
-                        Some(values) => apply_incremental(values, detail.files.test),
-                        None => detail.files.test,
+                    test: match input.test.clone() {
+                        Some(values) => apply_incremental(normalize_test_list(values), detail.test),
+                        None => detail.test,
                     },
                     depends_on: match input.depends_on.clone() {
                         Some(values) => apply_incremental(values, detail.depends_on),
@@ -1063,6 +1133,7 @@ fn resolve_update_input(args: TaskUpdateArgs) -> Result<TaskUpdateInput, DowErro
         || args.priority.is_some()
         || args.refs.is_some()
         || args.files.is_some()
+        || args.test.is_some()
         || args.depends_on.is_some()
         || args.parallel.is_some()
         || args.complexity.is_some()
@@ -1087,6 +1158,7 @@ fn resolve_update_input(args: TaskUpdateArgs) -> Result<TaskUpdateInput, DowErro
             .files
             .map(|value| parse_task_files_arg(&value))
             .transpose()?,
+        test: args.test.map(|value| split_comma(&Some(value))),
         depends_on: args.depends_on.map(|s| split_comma(&Some(s))),
         parallel: args.parallel,
         complexity: args.complexity,
@@ -1131,6 +1203,7 @@ fn task_update_from_json(
             "priority",
             "refs",
             "files",
+            "test",
             "depends_on",
             "parallel",
             "complexity",
@@ -1149,6 +1222,7 @@ fn task_update_from_json(
             .get("files")
             .map(|value| parse_task_files_value(value, &field_path(path, "files"), errors))
             .flatten(),
+        test: optional_string_array(object, "test", path, errors),
         depends_on: optional_string_array(object, "depends_on", path, errors),
         parallel: optional_bool(object, "parallel", path, errors),
         complexity: optional_string(object, "complexity", path, errors),
@@ -1181,6 +1255,7 @@ fn has_any_task_update(input: &TaskUpdateInput) -> bool {
         || input.priority.is_some()
         || input.refs.is_some()
         || input.files.is_some()
+        || input.test.is_some()
         || input.depends_on.is_some()
         || input.parallel.is_some()
         || input.complexity.is_some()
@@ -1632,6 +1707,7 @@ pub(crate) fn show_value(id: &str, include_files: bool) -> Result<Value, DowErro
         parallel: detail.parallel,
         done_when: detail.done_when,
         files: include_files.then(|| compact_task_files(detail.files)),
+        test: include_files.then(|| compact_test_list(detail.test)),
     };
 
     serde_json::to_value(shown)
@@ -1642,8 +1718,32 @@ fn compact_task_files(files: TaskFiles) -> TaskFiles {
     TaskFiles {
         create: compact_file_list(files.create),
         modify: compact_file_list(files.modify),
-        test: compact_file_list(files.test),
     }
+}
+
+/// Compact a `test` list for display, preserving entry order.
+/// Consecutive file-path entries are brace-compacted together; command
+/// entries are shown verbatim.
+fn compact_test_list(items: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut run: Vec<String> = Vec::new();
+
+    fn flush(run: &mut Vec<String>, out: &mut Vec<String>) {
+        if !run.is_empty() {
+            out.extend(compact_file_list(std::mem::take(run)));
+        }
+    }
+
+    for item in items {
+        if is_test_command(&item) {
+            flush(&mut run, &mut out);
+            out.push(item);
+        } else {
+            run.push(strip_test_prefix(&item).to_string());
+        }
+    }
+    flush(&mut run, &mut out);
+    out
 }
 
 pub(crate) fn compact_file_list(files: Vec<String>) -> Vec<String> {
@@ -1694,7 +1794,11 @@ fn brace_expression(paths: &[String]) -> Option<String> {
     let path_chars: Vec<Vec<char>> = paths.iter().map(|path| path.chars().collect()).collect();
     let first = path_chars.first()?;
     let common_prefix_len = (0..first.len())
-        .take_while(|&index| path_chars.iter().all(|path| path.get(index) == first.get(index)))
+        .take_while(|&index| {
+            path_chars
+                .iter()
+                .all(|path| path.get(index) == first.get(index))
+        })
         .count();
     let prefix: String = first[..common_prefix_len].iter().collect();
     let mut common_suffix_len = 0;
@@ -1723,7 +1827,12 @@ fn brace_expression(paths: &[String]) -> Option<String> {
         }
         choices.push(choice);
     }
-    if choices.iter().collect::<std::collections::HashSet<_>>().len() != choices.len() {
+    if choices
+        .iter()
+        .collect::<std::collections::HashSet<_>>()
+        .len()
+        != choices.len()
+    {
         return None;
     }
 
@@ -1774,12 +1883,13 @@ pub(crate) fn parse_task_detail(
         let mut refs = String::new();
         let mut files_create = Vec::new();
         let mut files_modify = Vec::new();
-        let mut files_test = Vec::new();
+        let mut test = Vec::new();
         let mut depends_on = Vec::new();
         let mut parallel = false;
         let mut complexity = String::new();
         let mut done_when = Vec::new();
         let mut in_files = false;
+        let mut in_test = false;
         let mut in_done_when = false;
 
         for j in (i + 1)..lines.len() {
@@ -1797,6 +1907,7 @@ pub(crate) fn parse_task_detail(
                     && !sub_trimmed.starts_with("- priority:")
                     && !sub_trimmed.starts_with("- refs:")
                     && !sub_trimmed.starts_with("- files:")
+                    && !sub_trimmed.starts_with("- test:")
                     && !sub_trimmed.starts_with("- depends_on:")
                     && !sub_trimmed.starts_with("- parallel:")
                     && !sub_trimmed.starts_with("- complexity:")
@@ -1811,15 +1922,30 @@ pub(crate) fn parse_task_detail(
                 in_done_when = false;
             }
 
+            if in_test {
+                if let Some(value) = sub.strip_prefix("      - ") {
+                    let entry = parse_test_entry(value);
+                    if !entry.is_empty() {
+                        test.push(entry);
+                    }
+                    continue;
+                }
+                if sub.starts_with("      -") {
+                    let entry = parse_test_entry(sub.trim_start_matches("      - "));
+                    if !entry.is_empty() {
+                        test.push(entry);
+                    }
+                    continue;
+                }
+                in_test = false;
+            }
+
             if in_files {
                 if sub_trimmed.starts_with("create:") {
                     files_create = parse_inline_list(sub_trimmed.strip_prefix("create:").unwrap());
                     continue;
                 } else if sub_trimmed.starts_with("modify:") {
                     files_modify = parse_inline_list(sub_trimmed.strip_prefix("modify:").unwrap());
-                    continue;
-                } else if sub_trimmed.starts_with("test:") {
-                    files_test = parse_inline_list(sub_trimmed.strip_prefix("test:").unwrap());
                     continue;
                 } else if !sub_trimmed.is_empty() && !sub.starts_with("      ") {
                     in_files = false;
@@ -1846,6 +1972,13 @@ pub(crate) fn parse_task_detail(
                     .to_string();
             } else if sub_trimmed.starts_with("- files:") {
                 in_files = true;
+            } else if sub_trimmed.starts_with("- test:") {
+                let rest = sub_trimmed.strip_prefix("- test:").unwrap().trim();
+                if rest.is_empty() {
+                    in_test = true;
+                } else {
+                    test = parse_inline_list(rest);
+                }
             } else if sub_trimmed.starts_with("- depends_on:") {
                 depends_on = parse_inline_list(sub_trimmed.strip_prefix("- depends_on:").unwrap());
             } else if sub_trimmed.starts_with("- parallel:") {
@@ -1875,8 +2008,8 @@ pub(crate) fn parse_task_detail(
             files: TaskFiles {
                 create: files_create,
                 modify: files_modify,
-                test: files_test,
             },
+            test,
             depends_on,
             parallel,
             complexity,
@@ -1886,6 +2019,72 @@ pub(crate) fn parse_task_detail(
     }
 
     None
+}
+
+/// Parse one block-list `test` entry (`- <entry>`).
+/// Entries written as a JSON string literal are unquoted so quotes and
+/// surrounding whitespace survive a write/read round trip.
+/// Rewrite legacy `files.test` declarations into a top-level `test` block.
+/// Returns the rewritten content when at least one entry was migrated.
+pub(crate) fn migrate_legacy_test_scope(content: &str) -> Option<String> {
+    let lines: Vec<&str> = content.lines().collect();
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    let mut changed = false;
+
+    while i < lines.len() {
+        let line = lines[i];
+        if line.starts_with("  - files:") {
+            out.push(line.to_string());
+            i += 1;
+            let mut entries = Vec::new();
+            let mut had_legacy_test = false;
+            while i < lines.len() && lines[i].starts_with("      ") {
+                let trimmed = lines[i].trim_start();
+                if let Some(rest) = trimmed.strip_prefix("test:") {
+                    entries = parse_inline_list(rest);
+                    had_legacy_test = true;
+                    changed = true;
+                } else {
+                    out.push(lines[i].to_string());
+                }
+                i += 1;
+            }
+            if had_legacy_test {
+                out.push("  - test:".to_string());
+                for entry in &entries {
+                    out.push(format!("      - {}", format_test_entry(entry)));
+                }
+            }
+            continue;
+        }
+        out.push(line.to_string());
+        i += 1;
+    }
+
+    if !changed {
+        return None;
+    }
+    let mut result = out.join("\n");
+    if content.ends_with('\n') {
+        result.push('\n');
+    }
+    Some(result)
+}
+
+/// Whether a task file still declares tests under `files:`.
+pub(crate) fn has_legacy_test_scope(content: &str) -> bool {
+    migrate_legacy_test_scope(content).is_some()
+}
+
+pub(crate) fn parse_test_entry(entry: &str) -> String {
+    let trimmed = entry.trim();
+    if trimmed.starts_with('"') {
+        if let Ok(value) = serde_json::from_str::<String>(trimmed) {
+            return value;
+        }
+    }
+    trimmed.to_string()
 }
 
 pub(crate) fn parse_inline_list(s: &str) -> Vec<String> {
@@ -1952,16 +2151,9 @@ fn done_single(id: &str, verbose: bool) -> Result<DoneResult, DowError> {
             if content.contains(&format!("- [ ] {}:", id)) {
                 let test_check = if verbose {
                     let mut output_needs_newline = false;
-                    Some(test_runner::check_task_test_verbose(
-                        id,
-                        |progress| {
-                            print_verbose_test_progress(
-                                id,
-                                &mut output_needs_newline,
-                                progress,
-                            )
-                        },
-                    ))
+                    Some(test_runner::check_task_test_verbose(id, |progress| {
+                        print_verbose_test_progress(id, &mut output_needs_newline, progress)
+                    }))
                 } else {
                     test_runner::check_task_test(id)?;
                     None
@@ -2287,9 +2479,14 @@ fn schema(_human: bool) -> Result<i32, DowError> {
                 "at_least_one": ["create", "modify"],
                 "properties": {
                     "create": { "type": "array", "items": "string" },
-                    "modify": { "type": "array", "items": "string" },
-                    "test": { "type": "array", "items": "string" }
+                    "modify": { "type": "array", "items": "string" }
                 }
+            },
+            "test": {
+                "type": "array",
+                "required": false,
+                "items": "string",
+                "description": "Test entries run by `dow test TASK-ID`; each item is either a test file path (risky-looking paths can be forced with a `file:` prefix and are run through the built-in adapters) or a shell command (forced with a `cmd:` prefix, otherwise detected by whitespace or shell metacharacters) executed directly in project_root"
             },
             "depends_on": {
                 "type": "array",
@@ -2383,7 +2580,7 @@ pub(crate) struct TaskCreateRecord {
     pub(crate) refs: String,
     pub(crate) files_create: Vec<String>,
     pub(crate) files_modify: Vec<String>,
-    pub(crate) files_test: Vec<String>,
+    pub(crate) test: Vec<String>,
     pub(crate) depends_on: Vec<String>,
     pub(crate) parallel: bool,
     pub(crate) complexity: String,
@@ -2422,7 +2619,7 @@ pub(crate) fn create_task_batch(records: Vec<TaskCreateRecord>) -> Result<Vec<St
             refs: record.refs.clone(),
             files_create: record.files_create.clone(),
             files_modify: record.files_modify.clone(),
-            files_test: record.files_test.clone(),
+            test: record.test.clone(),
             depends_on: record.depends_on.clone(),
             parallel: record.parallel,
             complexity: record.complexity.clone(),

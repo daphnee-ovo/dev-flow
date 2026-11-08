@@ -64,7 +64,9 @@ fn test_task_create_with_flags() {
             "--refs",
             "user-request",
             "--files",
-            r#"{"modify":["src/login.rs"],"test":["tests/login.rs"]}"#,
+            r#"{"modify":["src/login.rs"]}"#,
+            "--test",
+            "tests/login.rs",
             "--depends-on",
             "",
             "--complexity",
@@ -607,7 +609,7 @@ fn test_task_update_json_reports_unknown_and_enum_errors() {
         .join(".dev-doc")
         .join(&branch)
         .join("task/task_2026-06-25_1.md");
-    let original = "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: Keep task\n  - type: feat\n  - priority: P1\n  - files:\n      create: []\n      modify: [old.rs]\n      test: []\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - unchanged\n";
+    let original = "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: Keep task\n  - type: feat\n  - priority: P1\n  - files:\n      create: []\n      modify: [old.rs]\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - unchanged\n";
     fs::write(&task_path, original).unwrap();
 
     let mut child = Command::new(dow_cmd())
@@ -646,7 +648,7 @@ fn test_task_update_nested_files_incremental() {
         .join("task/task_2026-06-25_1.md");
     fs::write(
         &task_path,
-        "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: Update scope\n  - type: feat\n  - priority: P1\n  - files:\n      create: []\n      modify: [old.rs]\n      test: []\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - updated\n",
+        "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: Update scope\n  - type: feat\n  - priority: P1\n  - files:\n      create: []\n      modify: [old.rs]\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - updated\n",
     )
     .unwrap();
 
@@ -682,7 +684,7 @@ fn test_task_update_rejects_removing_last_scope() {
         .join(".dev-doc")
         .join(&branch)
         .join("task/task_2026-06-25_1.md");
-    let original = "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: Keep scope\n  - type: feat\n  - priority: P1\n  - files:\n      create: []\n      modify: [old.rs]\n      test: []\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - unchanged\n";
+    let original = "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: Keep scope\n  - type: feat\n  - priority: P1\n  - files:\n      create: []\n      modify: [old.rs]\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - unchanged\n";
     fs::write(&task_path, original).unwrap();
 
     let output = Command::new(dow_cmd())
@@ -809,7 +811,8 @@ nums: 1
   - files:
       create: ["src/auth.rs"]
       modify: ["src/main.rs"]
-      test: ["tests/auth_test.rs"]
+  - test:
+      - tests/auth_test.rs
   - depends_on: []
   - parallel: false
   - complexity: M
@@ -821,7 +824,7 @@ nums: 1
     .unwrap();
 
     let output = Command::new(dow_cmd())
-        .args(["task", "show", "TASK-T001"])
+        .args(["task", "show", "TASK-T001", "-v"])
         .current_dir(&dir)
         .output()
         .unwrap();
@@ -844,7 +847,8 @@ nums: 1
     assert_eq!(json["parallel"], false);
     assert_eq!(json["files"]["create"][0], "src/auth.rs");
     assert_eq!(json["files"]["modify"][0], "src/main.rs");
-    assert_eq!(json["files"]["test"][0], "tests/auth_test.rs");
+    assert_eq!(json["test"][0], "tests/auth_test.rs");
+    assert!(json["files"].get("test").is_none());
     assert_eq!(json["done_when"][0], "login endpoint works");
     assert_eq!(json["done_when"][1], "tests pass");
 }
@@ -938,7 +942,7 @@ fn test_task_done_blocks_on_test_failure_and_creates_issue() {
     )
     .unwrap();
     let task_path = task_dir.join("task_2026-06-25_1.md");
-    let original = "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: Failing task\n  - type: feat\n  - priority: P0\n  - files:\n      test: [\"fail.sh\"]\n";
+    let original = "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: Failing task\n  - type: feat\n  - priority: P0\n  - test:\n      - fail.sh\n";
     fs::write(&task_path, original).unwrap();
 
     let output = Command::new(dow_cmd())
@@ -970,7 +974,7 @@ fn test_task_done_blocks_on_test_precondition_without_issue() {
     let branch = default_branch(&dir);
     let task_dir = dir.join(".dev-doc").join(&branch).join("task");
     let task_path = task_dir.join("task_2026-06-25_1.md");
-    let original = "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: Unsupported test\n  - type: feat\n  - priority: P0\n  - files:\n      test: [\"unsupported.txt\"]\n";
+    let original = "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: Unsupported test\n  - type: feat\n  - priority: P0\n  - test:\n      - unsupported.txt\n";
     fs::write(&task_path, original).unwrap();
     fs::write(dir.join("unsupported.txt"), "not a test").unwrap();
 
@@ -1002,7 +1006,7 @@ fn test_task_done_multi_ids_keeps_prior_success_when_later_test_fails() {
     let task_path = task_dir.join("task_2026-06-25_1.md");
     fs::write(
         &task_path,
-        "---\ntitle: TASK - batch\nnums: 2\n---\n\n- [ ] TASK-T001: First task\n  - type: feat\n  - priority: P0\n- [ ] TASK-T002: Second task\n  - type: feat\n  - priority: P0\n  - files:\n      test: [\"fail.sh\"]\n",
+        "---\ntitle: TASK - batch\nnums: 2\n---\n\n- [ ] TASK-T001: First task\n  - type: feat\n  - priority: P0\n- [ ] TASK-T002: Second task\n  - type: feat\n  - priority: P0\n  - test:\n      - fail.sh\n",
     )
     .unwrap();
 
@@ -1171,7 +1175,7 @@ fn test_task_show_accepts_short_id() {
     let task_dir = dir.join(".dev-doc").join(&branch).join("task");
     fs::write(
         task_dir.join("task_2026-07-22_1.md"),
-        "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: Short ID test\n  - type: feat\n  - priority: P1\n  - refs:\n  - files:\n      create: []\n      modify: []\n      test: []\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - works\n",
+        "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: Short ID test\n  - type: feat\n  - priority: P1\n  - refs:\n  - files:\n      create: []\n      modify: []\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - works\n",
     )
     .unwrap();
 
@@ -1204,6 +1208,24 @@ fn test_task_show_accepts_short_id() {
     let json: serde_json::Value =
         serde_json::from_str(&String::from_utf8_lossy(&output.stdout)).unwrap();
     assert_eq!(json["id"], "TASK-T001");
+
+    // ID 大小写不敏感
+    for id_variant in ["t001", "t1", "task-t001", "Task-T001", "TASK-t1"] {
+        let output = Command::new(dow_cmd())
+            .args(["task", "show", id_variant])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{} failed: {}",
+            id_variant,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let json: serde_json::Value =
+            serde_json::from_str(&String::from_utf8_lossy(&output.stdout)).unwrap();
+        assert_eq!(json["id"], "TASK-T001", "input {}", id_variant);
+    }
 }
 
 #[test]
@@ -1215,7 +1237,7 @@ fn test_task_done_accepts_short_id() {
     let task_dir = dir.join(".dev-doc").join(&branch).join("task");
     fs::write(
         task_dir.join("task_2026-07-22_1.md"),
-        "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: Done short\n  - type: feat\n  - priority: P1\n  - refs:\n  - files:\n      create: []\n      modify: []\n      test: []\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - works\n",
+        "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: Done short\n  - type: feat\n  - priority: P1\n  - refs:\n  - files:\n      create: []\n      modify: []\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - works\n",
     )
     .unwrap();
 

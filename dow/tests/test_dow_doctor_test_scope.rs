@@ -1,0 +1,219 @@
+// tests/
+// ├── test_dow_doctor_test_scope.rs  -- doctor detects and migrates legacy files.test and the archive files_test column
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn setup_project(dir: &Path) -> PathBuf {
+    common::git_init_with_commit(dir);
+    common::setup_dev_doc(dir, "DEV", "fast");
+    let doc = dir.join(".dev-doc").join(common::default_branch(dir));
+    fs::write(doc.join("CHANGELOG.md"), "# Changelog\n").unwrap();
+    fs::write(dir.join(".gitignore"), ".dev-doc/**/claim.lock\n").unwrap();
+    doc
+}
+
+fn run_dow(dir: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_dow"))
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap()
+}
+
+fn write_legacy_task(doc: &Path) {
+    fs::write(
+        doc.join("task/task_2026-07-12_1.md"),
+        "---\ntitle: TASK - legacy\nnums: 1\n---\n\n- [ ] TASK-T001: legacy scope\n  - type: feat\n  - priority: P1\n  - refs: user-request\n  - files:\n      create: []\n      modify: [src/lib.rs]\n      test: [tests/a.rs, bash tests/run.sh]\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - legacy migrated\n",
+    )
+    .unwrap();
+}
+
+fn write_current_task(doc: &Path) {
+    fs::write(
+        doc.join("task/task_2026-07-12_1.md"),
+        "---\ntitle: TASK - current\nnums: 1\n---\n\n- [ ] TASK-T001: current scope\n  - type: feat\n  - priority: P1\n  - refs: user-request\n  - files:\n      create: []\n      modify: [src/lib.rs]\n  - test:\n      - tests/a.rs\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - current layout\n",
+    )
+    .unwrap();
+}
+
+fn warnings(result: &serde_json::Value) -> Vec<String> {
+    result["warnings"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|value| value.as_str().map(str::to_string))
+        .collect()
+}
+
+#[test]
+fn doctor_warns_on_legacy_files_test_layout() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_project(dir.path());
+    write_legacy_task(&doc);
+
+    let output = run_dow(dir.path(), &["doctor"]);
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let warnings = warnings(&result);
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.contains("tests declared under files")),
+        "warnings: {:?}",
+        warnings
+    );
+
+    // Checking must not rewrite the file.
+    let content = fs::read_to_string(doc.join("task/task_2026-07-12_1.md")).unwrap();
+    assert!(content.contains("      test: [tests/a.rs, bash tests/run.sh]"));
+}
+
+#[test]
+fn doctor_fix_migrates_legacy_files_test_to_top_level_block() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_project(dir.path());
+    write_legacy_task(&doc);
+
+    let output = run_dow(dir.path(), &["doctor", "--fix"]);
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        result["fixed"].as_array().unwrap().iter().any(|item| item
+            .as_str()
+            .unwrap()
+            .contains("moved tests from files to a top-level test list")),
+        "fixed: {:?}",
+        result["fixed"]
+    );
+    assert!(
+        !warnings(&result)
+            .iter()
+            .any(|warning| warning.contains("tests declared under files")),
+        "warnings after fix: {:?}",
+        warnings(&result)
+    );
+
+    let content = fs::read_to_string(doc.join("task/task_2026-07-12_1.md")).unwrap();
+    assert!(!content.contains("      test: ["), "content:\n{}", content);
+    assert!(content.contains("  - test:\n"), "content:\n{}", content);
+    assert!(content.contains("      - tests/a.rs"));
+    assert!(content.contains("      - bash tests/run.sh"));
+
+    // The migrated entries stay readable and executable.
+    let show = run_dow(dir.path(), &["show", "T001", "-v"]);
+    assert!(show.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&show.stdout).unwrap();
+    assert_eq!(
+        json["test"],
+        serde_json::json!(["tests/a.rs", "bash tests/run.sh"])
+    );
+}
+
+#[test]
+fn doctor_accepts_current_layout_without_warnings() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_project(dir.path());
+    write_current_task(&doc);
+
+    let output = run_dow(dir.path(), &["doctor"]);
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        !warnings(&result)
+            .iter()
+            .any(|warning| warning.contains("tests declared under files")),
+        "warnings: {:?}",
+        warnings(&result)
+    );
+}
+
+fn create_legacy_archive(dir: &Path) {
+    let conn = rusqlite::Connection::open(dir.join(".dev-doc/archive.db")).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE tasks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            version TEXT NOT NULL,
+            source_file TEXT NOT NULL,
+            file_title TEXT,
+            task_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            completed INTEGER NOT NULL DEFAULT 1,
+            priority TEXT,
+            refs TEXT,
+            files_create TEXT,
+            files_modify TEXT,
+            files_test TEXT,
+            depends_on TEXT,
+            complexity TEXT,
+            done_when TEXT
+        );
+        INSERT INTO tasks (version, source_file, file_title, task_id, title, completed, priority, refs, files_create, files_modify, files_test, depends_on, complexity, done_when)
+        VALUES ('0.0.1', 'task_2026-07-01_1.md', 'TASK - old', 'TASK-T001', 'old task', 1, 'P1', '', '[]', '[\"src/lib.rs\"]', '[\"tests/a.rs\"]', '[]', 'S', '[\"ok\"]');",
+    )
+    .unwrap();
+}
+
+fn archive_columns(dir: &Path) -> Vec<String> {
+    let conn = rusqlite::Connection::open(dir.join(".dev-doc/archive.db")).unwrap();
+    let mut stmt = conn.prepare("PRAGMA table_info(tasks)").unwrap();
+    let names = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .unwrap()
+        .map(|row| row.unwrap())
+        .collect();
+    names
+}
+
+#[test]
+fn doctor_warns_on_legacy_archive_column() {
+    let dir = tempfile::tempdir().unwrap();
+    let _doc = setup_project(dir.path());
+    create_legacy_archive(dir.path());
+
+    let output = run_dow(dir.path(), &["doctor"]);
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        warnings(&result)
+            .iter()
+            .any(|warning| warning.contains("legacy files_test column")),
+        "warnings: {:?}",
+        warnings(&result)
+    );
+    assert!(archive_columns(dir.path())
+        .iter()
+        .any(|column| column == "files_test"));
+}
+
+#[test]
+fn doctor_fix_renames_archive_column_and_keeps_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let _doc = setup_project(dir.path());
+    create_legacy_archive(dir.path());
+
+    let output = run_dow(dir.path(), &["doctor", "--fix"]);
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        result["fixed"].as_array().unwrap().iter().any(|item| item
+            .as_str()
+            .unwrap()
+            .contains("renamed files_test column to test")),
+        "fixed: {:?}",
+        result["fixed"]
+    );
+
+    let columns = archive_columns(dir.path());
+    assert!(columns.iter().any(|column| column == "test"));
+    assert!(!columns.iter().any(|column| column == "files_test"));
+
+    let conn = rusqlite::Connection::open(dir.path().join(".dev-doc/archive.db")).unwrap();
+    let value: String = conn
+        .query_row(
+            "SELECT test FROM tasks WHERE task_id = 'TASK-T001'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(value, "[\"tests/a.rs\"]");
+}

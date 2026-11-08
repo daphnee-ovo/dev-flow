@@ -248,7 +248,7 @@ tests/
 
 | 阶段 | 测试要求 |
 |------|----------|
-| `dow test TASK-ID` | 运行 Task 关联的 files.test |
+| `dow test TASK-ID` | 运行 Task 关联的 test |
 | `dow test` | 运行项目全量测试 |
 | `/fix` | 仅在用户显式调用后运行；修复后运行相关测试，记录 fix，并使用 `dow issue close` 关闭 |
 

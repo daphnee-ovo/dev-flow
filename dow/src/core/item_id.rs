@@ -38,10 +38,12 @@ impl ItemId {
     }
 }
 
-/// 解析任意格式的 item ID。
+/// 解析任意格式的 item ID（大小写不敏感）。
 /// 支持: "TASK-T001" / "T001" / "T1" / "ISSUE-I003" / "I003" / "I3"
+/// 以及对应的小写形式: "task-t001" / "t1" / "issue-i003" / "i3"
 pub fn parse(input: &str) -> Option<ItemId> {
-    let s = input.trim();
+    let s = input.trim().to_ascii_uppercase();
+    let s = s.as_str();
 
     if let Some(rest) = s.strip_prefix("TASK-T") {
         let num: u32 = rest.parse().ok()?;

@@ -187,7 +187,7 @@ fn heredoc_write_respects_declared_scope_in_dev() {
         dir.join(".dev-doc")
             .join(&branch)
             .join("task/task_2026-10-17_1.md"),
-        "- [ ] TASK-T001: heredoc scope\n  - priority: P1\n  - files:\n      create: []\n      modify: [\"src/main.rs\"]\n      test: []\n",
+        "- [ ] TASK-T001: heredoc scope\n  - priority: P1\n  - files:\n      create: []\n      modify: [\"src/main.rs\"]\n  - test:\n",
     )
     .unwrap();
 

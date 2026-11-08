@@ -26,14 +26,14 @@ fn setup_audit_iterate_env(dir: &Path) {
     // One completed task file
     fs::write(
         doc.join("task/done_task_2026-07-23_1.md"),
-        "---\ntitle: TASK - batch 2026-07-23\nnums: 1\n---\n\n- [x] TASK-T001: completed task\n  - type: feat\n  - priority: P1\n  - refs:\n  - files:\n      create: []\n      modify: []\n      test: []\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - ok\n",
+        "---\ntitle: TASK - batch 2026-07-23\nnums: 1\n---\n\n- [x] TASK-T001: completed task\n  - type: feat\n  - priority: P1\n  - refs:\n  - files:\n      create: []\n      modify: []\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - ok\n",
     )
     .unwrap();
 
     // One incomplete task file — should be preserved in audit mode
     fs::write(
         doc.join("task/task_2026-07-23_2.md"),
-        "---\ntitle: TASK - batch 2026-07-23 second\nnums: 1\n---\n\n- [ ] TASK-T002: incomplete task\n  - type: feat\n  - priority: P1\n  - refs:\n  - files:\n      create: []\n      modify: []\n      test: []\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - pending\n",
+        "---\ntitle: TASK - batch 2026-07-23 second\nnums: 1\n---\n\n- [ ] TASK-T002: incomplete task\n  - type: feat\n  - priority: P1\n  - refs:\n  - files:\n      create: []\n      modify: []\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - pending\n",
     )
     .unwrap();
 
@@ -75,7 +75,11 @@ fn audit_iterate_preserves_incomplete_task_files() {
         dir.path(),
         &["iterate", "--topic", "audit-test", "--type", "feat"],
     );
-    assert!(preview.status.success(), "preview failed: {}", String::from_utf8_lossy(&preview.stderr));
+    assert!(
+        preview.status.success(),
+        "preview failed: {}",
+        String::from_utf8_lossy(&preview.stderr)
+    );
 
     let stdout = String::from_utf8_lossy(&preview.stdout);
     // save_changelog may print a line before JSON; extract the JSON object
@@ -87,9 +91,21 @@ fn audit_iterate_preserves_incomplete_task_files() {
     // Confirm execution
     let confirm = run_dow(
         dir.path(),
-        &["iterate", "--topic", "audit-test", "--type", "feat", "--confirm", &token],
+        &[
+            "iterate",
+            "--topic",
+            "audit-test",
+            "--type",
+            "feat",
+            "--confirm",
+            &token,
+        ],
     );
-    assert!(confirm.status.success(), "confirm failed: {}", String::from_utf8_lossy(&confirm.stderr));
+    assert!(
+        confirm.status.success(),
+        "confirm failed: {}",
+        String::from_utf8_lossy(&confirm.stderr)
+    );
 
     let branch = common::default_branch(dir.path());
     let doc = dir.path().join(".dev-doc").join(&branch);
@@ -127,11 +143,15 @@ fn normal_mode_iterate_archives_all_task_files() {
     // All tasks marked done (in a done_task file)
     fs::write(
         doc.join("task/done_task_2026-07-23_1.md"),
-        "---\ntitle: TASK - batch 2026-07-23\nnums: 1\n---\n\n- [x] TASK-T001: done\n  - type: feat\n  - priority: P1\n  - refs:\n  - files:\n      create: []\n      modify: []\n      test: []\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - ok\n",
+        "---\ntitle: TASK - batch 2026-07-23\nnums: 1\n---\n\n- [x] TASK-T001: done\n  - type: feat\n  - priority: P1\n  - refs:\n  - files:\n      create: []\n      modify: []\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - ok\n",
     )
     .unwrap();
 
-    fs::write(doc.join("CHANGELOG.md"), "# Changelog\n- normal iteration\n").unwrap();
+    fs::write(
+        doc.join("CHANGELOG.md"),
+        "# Changelog\n- normal iteration\n",
+    )
+    .unwrap();
     fs::write(dir.path().join("VERSION"), format!("({})0.2.0\n", branch)).unwrap();
     fs::write(dir.path().join(".gitignore"), "tmp/\n").unwrap();
 
@@ -161,9 +181,21 @@ fn normal_mode_iterate_archives_all_task_files() {
     // Confirm
     let confirm = run_dow(
         dir.path(),
-        &["iterate", "--topic", "normal-test", "--type", "feat", "--confirm", &token],
+        &[
+            "iterate",
+            "--topic",
+            "normal-test",
+            "--type",
+            "feat",
+            "--confirm",
+            &token,
+        ],
     );
-    assert!(confirm.status.success(), "confirm failed: {}", String::from_utf8_lossy(&confirm.stderr));
+    assert!(
+        confirm.status.success(),
+        "confirm failed: {}",
+        String::from_utf8_lossy(&confirm.stderr)
+    );
 
     // All task files should be archived and deleted in normal mode
     assert!(

@@ -23,7 +23,7 @@ fn isolated_test_project() -> tempfile::TempDir {
         .join(common::default_branch(dir.path()));
     fs::write(
         doc_root.join("task/task_2026-10-17_1.md"),
-        "---\ntitle: Task - show ordering\nnums: 1\n---\n\n- [ ] TASK-T001: Task item\n  - type: feat\n  - priority: P1\n  - refs: test\n  - files:\n      create: []\n      modify: [src/a.rs]\n      test: []\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - visible\n",
+        "---\ntitle: Task - show ordering\nnums: 1\n---\n\n- [ ] TASK-T001: Task item\n  - type: feat\n  - priority: P1\n  - refs: test\n  - files:\n      create: []\n      modify: [src/a.rs]\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - visible\n",
     )
     .unwrap();
     fs::write(

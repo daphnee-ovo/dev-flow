@@ -16,7 +16,7 @@ pub(crate) enum TestTarget {
 pub(crate) struct TaskTestContext {
     pub(crate) id: String,
     pub(crate) task_file: PathBuf,
-    pub(crate) test_files: Vec<String>,
+    pub(crate) test_entries: Vec<String>,
 }
 
 pub(crate) fn build_plans(
@@ -44,7 +44,14 @@ pub(crate) fn build_plans(
         .map(|context| context.task_file.to_string_lossy().to_string());
     let test_files = task_context
         .as_ref()
-        .map(|context| context.test_files.clone())
+        .map(|context| {
+            context
+                .test_entries
+                .iter()
+                .filter(|entry| !crate::commands::task::is_test_command(entry))
+                .map(|entry| crate::commands::task::strip_test_prefix(entry).to_string())
+                .collect::<Vec<_>>()
+        })
         .unwrap_or_default();
 
     if !custom_commands.is_empty() {
@@ -133,7 +140,13 @@ fn build_task_plans(
     context: TaskTestContext,
 ) -> Result<Vec<TestPlan>, DowError> {
     let mut plans = Vec::new();
-    for file in context.test_files {
+    for entry in context.test_entries {
+        if crate::commands::task::is_test_command(&entry) {
+            plans.push(command_entry_plan(project_root, &entry));
+            continue;
+        }
+
+        let file = crate::commands::task::strip_test_prefix(&entry).to_string();
         let path = project_root.join(&file);
         if !path.exists() {
             plans.push(TestPlan {
@@ -178,6 +191,19 @@ fn build_task_plans(
         plans.push(plan);
     }
     Ok(plans)
+}
+
+/// Plan for a `test` entry that is a shell command rather than a file path.
+/// The command runs verbatim in project_root; no adapter inference applies.
+fn command_entry_plan(project_root: &Path, entry: &str) -> TestPlan {
+    let command = crate::commands::task::strip_test_prefix(entry.trim()).trim();
+    TestPlan {
+        label: format!("command {}", command),
+        command: command.to_string(),
+        cwd: project_root.to_path_buf(),
+        files: vec![],
+        precondition: None,
+    }
 }
 
 fn rust_plan(project_root: &Path, path: &Path, display_file: &str) -> TestPlan {
@@ -333,6 +359,23 @@ fn javascript_full_plan(project_root: &Path) -> TestPlan {
     )
 }
 
+#[derive(Debug, Clone, Copy)]
+enum PackageJavaScriptRunner {
+    Vitest,
+    Jest,
+    Tsx,
+}
+
+impl PackageJavaScriptRunner {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Vitest => "vitest",
+            Self::Jest => "jest",
+            Self::Tsx => "tsx",
+        }
+    }
+}
+
 fn javascript_task_plan(project_root: &Path, path: &Path, display_file: &str) -> TestPlan {
     let Some(package_file) = find_upward(path, "package.json") else {
         return precondition_plan(
@@ -367,49 +410,52 @@ fn javascript_task_plan(project_root: &Path, path: &Path, display_file: &str) ->
         .and_then(|value| value.to_str())
         .unwrap_or("");
     let runner = if dependency_exists(&package, "vitest") {
-        Some("vitest")
+        Some(PackageJavaScriptRunner::Vitest)
     } else if dependency_exists(&package, "jest") {
-        Some("jest")
-    } else if matches!(extension, "js" | "jsx" | "mjs" | "cjs") {
-        Some("node")
+        Some(PackageJavaScriptRunner::Jest)
+    } else if dependency_exists(&package, "tsx") {
+        Some(PackageJavaScriptRunner::Tsx)
     } else {
         None
     };
-    let Some(runner) = runner else {
-        return precondition_plan(
+    if let Some(runner) = runner {
+        let manager = match package_manager(package_root, &package) {
+            Ok(manager) => manager,
+            Err(error) => return precondition_plan(display_file, error),
+        };
+        let command = match runner {
+            PackageJavaScriptRunner::Vitest | PackageJavaScriptRunner::Jest => {
+                package_exec_command(&manager, runner.name(), &package_relative_file)
+            }
+            PackageJavaScriptRunner::Tsx => {
+                package_exec_tsx_command(&manager, &package_relative_file)
+            }
+        };
+        command_plan(
+            &format!("{} {}", runner.name(), display_file),
+            &command,
+            package_root,
+            vec![display_file.to_string()],
+            &manager,
+        )
+    } else if matches!(extension, "js" | "jsx" | "mjs" | "cjs") {
+        let command = format!("node --test {}", shell_quote(&package_relative_file));
+        command_plan(
+            &format!("node {}", display_file),
+            &command,
+            package_root,
+            vec![display_file.to_string()],
+            "node",
+        )
+    } else {
+        precondition_plan(
             display_file,
             format!(
                 "No built-in JavaScript/TypeScript runner for {}. Please configure devtest.run in .dev-doc/test.ci.",
                 display_file
             ),
-        );
-    };
-
-    let command = if runner == "node" {
-        format!("node --test {}", shell_quote(&package_relative_file))
-    } else {
-        let manager = match package_manager(package_root, &package) {
-            Ok(manager) => manager,
-            Err(error) => return precondition_plan(display_file, error),
-        };
-        package_exec_command(&manager, runner, &package_relative_file)
-    };
-
-    let required_command = if runner == "node" {
-        "node".to_string()
-    } else {
-        match package_manager(package_root, &package) {
-            Ok(manager) => manager,
-            Err(error) => return precondition_plan(display_file, error),
-        }
-    };
-    command_plan(
-        &format!("{} {}", runner, display_file),
-        &command,
-        package_root,
-        vec![display_file.to_string()],
-        &required_command,
-    )
+        )
+    }
 }
 
 fn package_exec_command(manager: &str, runner: &str, file: &str) -> String {
@@ -418,6 +464,17 @@ fn package_exec_command(manager: &str, runner: &str, file: &str) -> String {
         "pnpm" => format!("pnpm exec {} run {}", runner, shell_quote(file)),
         "yarn" => format!("yarn exec {} run {}", runner, shell_quote(file)),
         "bun" => format!("bunx --no-install {} run {}", runner, shell_quote(file)),
+        _ => unreachable!(),
+    }
+}
+
+fn package_exec_tsx_command(manager: &str, file: &str) -> String {
+    let file = shell_quote(file);
+    match manager {
+        "npm" => format!("npm exec -- tsx --test {}", file),
+        "pnpm" => format!("pnpm exec tsx --test {}", file),
+        "yarn" => format!("yarn exec tsx --test {}", file),
+        "bun" => format!("bunx --no-install tsx --test {}", file),
         _ => unreachable!(),
     }
 }
@@ -566,9 +623,9 @@ fn find_upward(path: &Path, filename: &str) -> Option<PathBuf> {
     None
 }
 
-fn extract_test_files(lines: &[&str], task_line: usize, _project_root: &Path) -> Vec<String> {
+fn extract_test_entries(lines: &[&str], task_line: usize) -> Vec<String> {
     let mut in_test = false;
-    let mut files = Vec::new();
+    let mut entries = Vec::new();
 
     for line in lines.iter().skip(task_line + 1) {
         if line.starts_with("- [") {
@@ -576,39 +633,47 @@ fn extract_test_files(lines: &[&str], task_line: usize, _project_root: &Path) ->
         }
 
         let trimmed = line.trim();
-        if trimmed.starts_with("test:") {
-            in_test = true;
-            if let Some(start) = trimmed.find('[') {
-                if let Some(end) = trimmed[start + 1..].find(']') {
-                    let inner = &trimmed[start + 1..start + 1 + end];
-                    files.extend(
-                        inner
-                            .split(',')
-                            .map(|item| item.trim().trim_matches('"').trim_matches('\''))
-                            .filter(|item| !item.is_empty())
-                            .map(ToOwned::to_owned),
-                    );
-                    in_test = false;
-                }
+
+        // `- test: [...]` or a `- test:` block list (top-level entry only)
+        if let Some(rest) = trimmed.strip_prefix("- test:") {
+            let rest = rest.trim();
+            in_test = false;
+            if rest.is_empty() {
+                in_test = true;
+            } else {
+                entries.extend(
+                    crate::commands::task::parse_inline_list(rest)
+                        .into_iter()
+                        .map(|item| item.trim().trim_matches('\'').to_string()),
+                );
             }
             continue;
         }
 
         if in_test {
-            if trimmed.starts_with('-') {
-                let value = trimmed.trim_start_matches('-').trim();
-                if !value.is_empty() {
-                    files.push(value.trim_matches('"').trim_matches('\'').to_string());
+            let entry = if let Some(value) = line.strip_prefix("      - ") {
+                Some(crate::commands::task::parse_test_entry(value))
+            } else if line.starts_with("      -") {
+                Some(crate::commands::task::parse_test_entry(
+                    line.trim_start_matches("      - "),
+                ))
+            } else {
+                None
+            };
+            match entry {
+                Some(entry) => {
+                    if !entry.is_empty() {
+                        entries.push(entry);
+                    }
                 }
-            } else if !trimmed.is_empty() {
-                in_test = false;
+                None if !trimmed.is_empty() => in_test = false,
+                None => {}
             }
         }
     }
 
-    files
+    entries
 }
-
 fn find_task_context(task_id: &str, _project_root: &Path) -> Result<TaskTestContext, DowError> {
     let doc_root_path = doc_root::resolve(crate::core::DOC_DIR);
     let task_dir = doc_root_path.join("task");
@@ -646,7 +711,7 @@ fn find_task_context(task_id: &str, _project_root: &Path) -> Result<TaskTestCont
             return Ok(TaskTestContext {
                 id: normalized,
                 task_file: entry.path(),
-                test_files: extract_test_files(&lines, line_number, _project_root),
+                test_entries: extract_test_entries(&lines, line_number),
             });
         }
     }

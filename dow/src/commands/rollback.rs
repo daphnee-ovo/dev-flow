@@ -61,7 +61,8 @@ pub fn run(args: RollbackArgs, human: bool) -> Result<i32, DowError> {
 
     // 1.5 Renumber pending tasks that collide with restored done tasks
     let task_dir = doc_root_path.join("task");
-    if let Err(e) = crate::core::renumber::renumber(&task_dir, crate::core::item_id::ItemKind::Task) {
+    if let Err(e) = crate::core::renumber::renumber(&task_dir, crate::core::item_id::ItemKind::Task)
+    {
         eprintln!("[dev-flow] warning: task renumber failed: {}", e);
     }
 
@@ -71,7 +72,9 @@ pub fn run(args: RollbackArgs, human: bool) -> Result<i32, DowError> {
 
     // 2.5 Renumber pending issues that collide with restored closed issues
     let issue_dir = doc_root_path.join("issue");
-    if let Err(e) = crate::core::renumber::renumber(&issue_dir, crate::core::item_id::ItemKind::Issue) {
+    if let Err(e) =
+        crate::core::renumber::renumber(&issue_dir, crate::core::item_id::ItemKind::Issue)
+    {
         eprintln!("[dev-flow] warning: issue renumber failed: {}", e);
     }
 
@@ -218,9 +221,9 @@ fn restore_tasks(
     let revoke_files: Vec<(String, String)> = groups
         .iter()
         .map(|(filename, group_tasks)| {
-        let content = rebuild_task_file(filename, group_tasks);
-        // Keep original filename (already done_task_ or task_)
-        (filename.clone(), content)
+            let content = rebuild_task_file(filename, group_tasks);
+            // Keep original filename (already done_task_ or task_)
+            (filename.clone(), content)
         })
         .collect();
 
@@ -269,8 +272,8 @@ fn restore_issues(
     let revoke_files: Vec<(String, String)> = groups
         .iter()
         .map(|(filename, group_issues)| {
-        let content = rebuild_issue_file(filename, group_issues);
-        (filename.clone(), content)
+            let content = rebuild_issue_file(filename, group_issues);
+            (filename.clone(), content)
         })
         .collect();
 
@@ -390,8 +393,8 @@ fn rebuild_task_file(filename: &str, tasks: &[&archive_db::TaskRecord]) -> Strin
             task.files_modify.as_deref().unwrap_or("[]")
         ));
         out.push_str(&format!(
-            "      test: {}\n",
-            task.files_test.as_deref().unwrap_or("[]")
+            "  - test: {}\n",
+            task.test.as_deref().unwrap_or("[]")
         ));
         out.push_str(&format!(
             "  - depends_on: {}\n",

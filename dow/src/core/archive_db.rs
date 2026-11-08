@@ -30,7 +30,8 @@ pub struct TaskRecord {
     pub refs: Option<String>,
     pub files_create: Option<String>,
     pub files_modify: Option<String>,
-    pub files_test: Option<String>,
+    /// Test entries; legacy `files.test` entries are merged in by the parser.
+    pub test: Option<String>,
     pub depends_on: Option<String>,
     pub complexity: Option<String>,
     pub done_when: Option<String>,
@@ -130,7 +131,7 @@ fn create_tables(conn: &Connection) -> Result<(), DowError> {
             refs TEXT,
             files_create TEXT,
             files_modify TEXT,
-            files_test TEXT,
+            test TEXT,
             depends_on TEXT,
             complexity TEXT,
             done_when TEXT
@@ -172,9 +173,9 @@ fn create_tables(conn: &Connection) -> Result<(), DowError> {
     // Backwards compatibility: remove version UNIQUE constraint (allow multiple records per version)
     let has_unique: bool = conn
         .query_row(
-        "SELECT sql FROM sqlite_master WHERE type='table' AND name='iterations'",
-        [],
-        |row| row.get::<_, String>(0),
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='iterations'",
+            [],
+            |row| row.get::<_, String>(0),
         )
         .map(|sql| sql.contains("UNIQUE"))
         .unwrap_or(false);
@@ -280,10 +281,35 @@ pub fn insert_doc(
     Ok(())
 }
 
+/// Whether the archive `tasks` table still uses the legacy `files_test` column.
+pub fn has_legacy_test_column(conn: &Connection) -> bool {
+    let mut stmt = match conn.prepare("PRAGMA table_info(tasks)") {
+        Ok(stmt) => stmt,
+        Err(_) => return false,
+    };
+    let columns = match stmt.query_map([], |row| row.get::<_, String>(1)) {
+        Ok(columns) => columns,
+        Err(_) => return false,
+    };
+    let names: Vec<String> = columns.filter_map(|column| column.ok()).collect();
+    names.iter().any(|name| name == "files_test") && !names.iter().any(|name| name == "test")
+}
+
+/// Rename the legacy `files_test` column to `test`.
+/// Returns true when the schema was migrated.
+pub fn migrate_test_column(conn: &Connection) -> Result<bool, DowError> {
+    if !has_legacy_test_column(conn) {
+        return Ok(false);
+    }
+    conn.execute_batch("ALTER TABLE tasks RENAME COLUMN files_test TO test;")
+        .map_err(|e| DowError::new(e.to_string(), 1))?;
+    Ok(true)
+}
+
 pub fn insert_task(conn: &Connection, version: &str, task: &TaskRecord) -> Result<(), DowError> {
     conn.execute(
         "INSERT INTO tasks (version, source_file, file_title, task_id, title, completed,
-         priority, refs, files_create, files_modify, files_test, depends_on, complexity, done_when)
+         priority, refs, files_create, files_modify, test, depends_on, complexity, done_when)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             version,
@@ -296,7 +322,7 @@ pub fn insert_task(conn: &Connection, version: &str, task: &TaskRecord) -> Resul
             task.refs,
             task.files_create,
             task.files_modify,
-            task.files_test,
+            task.test,
             task.depends_on,
             task.complexity,
             task.done_when,
@@ -387,16 +413,16 @@ pub fn list_iterations(
         .collect();
     let rows = stmt
         .query_map(params_slice.as_slice(), |row| {
-        Ok(IterationSummary {
-            version: row.get(0)?,
-            topic: row.get(1)?,
-            commit_type: row.get(2)?,
-            branch: row.get(3)?,
-            released_at: row.get(4)?,
-            tag: row.get(5)?,
-            task_count: row.get(6)?,
-            issue_count: row.get(7)?,
-        })
+            Ok(IterationSummary {
+                version: row.get(0)?,
+                topic: row.get(1)?,
+                commit_type: row.get(2)?,
+                branch: row.get(3)?,
+                released_at: row.get(4)?,
+                tag: row.get(5)?,
+                task_count: row.get(6)?,
+                issue_count: row.get(7)?,
+            })
         })
         .map_err(|e| DowError::new(e.to_string(), 1))?;
 
@@ -437,7 +463,7 @@ pub fn query_tasks(
 ) -> Result<Vec<TaskRecord>, DowError> {
     let mut sql = String::from(
         "SELECT source_file, file_title, task_id, title, completed, priority, refs,
-         files_create, files_modify, files_test, depends_on, complexity, done_when
+         files_create, files_modify, test, depends_on, complexity, done_when
          FROM tasks WHERE 1=1",
     );
     let mut bind_values: Vec<String> = Vec::new();
@@ -461,21 +487,21 @@ pub fn query_tasks(
         .collect();
     let rows = stmt
         .query_map(params_slice.as_slice(), |row| {
-        Ok(TaskRecord {
-            source_file: row.get(0)?,
-            file_title: row.get(1)?,
-            task_id: row.get(2)?,
-            title: row.get(3)?,
-            completed: row.get::<_, i32>(4)? != 0,
-            priority: row.get(5)?,
-            refs: row.get(6)?,
-            files_create: row.get(7)?,
-            files_modify: row.get(8)?,
-            files_test: row.get(9)?,
-            depends_on: row.get(10)?,
-            complexity: row.get(11)?,
-            done_when: row.get(12)?,
-        })
+            Ok(TaskRecord {
+                source_file: row.get(0)?,
+                file_title: row.get(1)?,
+                task_id: row.get(2)?,
+                title: row.get(3)?,
+                completed: row.get::<_, i32>(4)? != 0,
+                priority: row.get(5)?,
+                refs: row.get(6)?,
+                files_create: row.get(7)?,
+                files_modify: row.get(8)?,
+                test: row.get(9)?,
+                depends_on: row.get(10)?,
+                complexity: row.get(11)?,
+                done_when: row.get(12)?,
+            })
         })
         .map_err(|e| DowError::new(e.to_string(), 1))?;
 
@@ -517,20 +543,20 @@ pub fn query_issues(
         .collect();
     let rows = stmt
         .query_map(params_slice.as_slice(), |row| {
-        Ok(IssueRecord {
-            source_file: row.get(0)?,
-            source_type: row.get(1)?,
-            issue_id: row.get(2)?,
-            title: row.get(3)?,
-            resolved: row.get::<_, i32>(4)? != 0,
-            severity: row.get(5)?,
-            location: row.get(6)?,
-            description: row.get(7)?,
-            expected: row.get(8)?,
-            actual: row.get(9)?,
-            reproduce: row.get(10)?,
-            fix: row.get(11)?,
-        })
+            Ok(IssueRecord {
+                source_file: row.get(0)?,
+                source_type: row.get(1)?,
+                issue_id: row.get(2)?,
+                title: row.get(3)?,
+                resolved: row.get::<_, i32>(4)? != 0,
+                severity: row.get(5)?,
+                location: row.get(6)?,
+                description: row.get(7)?,
+                expected: row.get(8)?,
+                actual: row.get(9)?,
+                reproduce: row.get(10)?,
+                fix: row.get(11)?,
+            })
         })
         .map_err(|e| DowError::new(e.to_string(), 1))?;
 
@@ -551,7 +577,7 @@ pub fn query_changelog(
 
     let rows = stmt
         .query_map(params![version], |row| {
-        Ok((row.get::<_, Option<String>>(0)?, row.get::<_, String>(1)?))
+            Ok((row.get::<_, Option<String>>(0)?, row.get::<_, String>(1)?))
         })
         .map_err(|e| DowError::new(e.to_string(), 1))?;
 
@@ -636,7 +662,7 @@ pub fn parse_task_file(filename: &str, content: &str) -> Vec<TaskRecord> {
             let mut refs = None;
             let mut files_create = None;
             let mut files_modify = None;
-            let mut files_test = None;
+            let mut test = None;
             let mut depends_on = None;
             let mut complexity = None;
             let mut done_when = None;
@@ -664,14 +690,36 @@ pub fn parse_task_file(filename: &str, content: &str) -> Vec<TaskRecord> {
                                 files_create = Some(extract_json_array(fl, "create:"));
                             } else if fl.starts_with("modify:") {
                                 files_modify = Some(extract_json_array(fl, "modify:"));
-                            } else if fl.starts_with("test:") {
-                                files_test = Some(extract_json_array(fl, "test:"));
                             } else {
                                 break;
                             }
                             i += 1;
                         }
                         continue;
+                    } else if field.starts_with("test:") {
+                        // Top-level test block: inline list or block list items
+                        let inline = strip_field(field, "test:").unwrap_or_default();
+                        let inline = inline.trim();
+                        if !inline.is_empty() {
+                            test = Some(extract_json_array(field, "test:"));
+                        } else {
+                            let mut entries = Vec::new();
+                            i += 1;
+                            while i < lines.len() {
+                                let fl = lines[i].trim();
+                                if let Some(entry) = fl.strip_prefix("- ") {
+                                    entries.push(entry.trim().to_string());
+                                } else {
+                                    break;
+                                }
+                                i += 1;
+                            }
+                            test = Some(
+                                serde_json::to_string(&entries)
+                                    .unwrap_or_else(|_| "[]".to_string()),
+                            );
+                            continue;
+                        }
                     } else if let Some(val) = strip_field(field, "depends_on:") {
                         depends_on = Some(normalize_array(&val));
                     } else if strip_field(field, "depends on：").is_some()
@@ -720,7 +768,7 @@ pub fn parse_task_file(filename: &str, content: &str) -> Vec<TaskRecord> {
                 refs,
                 files_create,
                 files_modify,
-                files_test,
+                test,
                 depends_on,
                 complexity,
                 done_when,
@@ -926,12 +974,12 @@ pub fn migrate_archive_dir(
     insert_iteration(
         conn,
         &IterationRecord {
-        version: version.to_string(),
-        topic: topic.to_string(),
-        commit_type: None,
-        branch: branch.to_string(),
-        released_at,
-        tag: format!("v{}", version),
+            version: version.to_string(),
+            topic: topic.to_string(),
+            commit_type: None,
+            branch: branch.to_string(),
+            released_at,
+            tag: format!("v{}", version),
         },
     )?;
 

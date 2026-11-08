@@ -43,7 +43,7 @@ fn task_entry(id: &str, title: &str, test_files: &[&str]) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     format!(
-        "- [ ] {}: {}\n  - type: feat\n  - priority: P1\n  - refs: user-request\n  - files:\n      create: []\n      modify: []\n      test: [{}]\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - command output is visible\n",
+        "- [ ] {}: {}\n  - type: feat\n  - priority: P1\n  - refs: user-request\n  - files:\n      create: []\n      modify: []\n  - test:\n      - {}\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - command output is visible\n",
         id, title, tests
     )
 }
@@ -73,7 +73,9 @@ fn task_done_verbose_streams_success_output_and_completion_status() {
     assert!(output.status.success(), "stdout: {}", stdout);
     assert!(stdout.contains(&format!("[dev-flow] TASK-T001 {}\n", test_name)));
     assert!(stdout.lines().any(|line| line == "visible test output"));
-    assert!(stdout.lines().any(|line| line == "TASK-T001 Shell tests/pass.sh PASS"));
+    assert!(stdout
+        .lines()
+        .any(|line| line == "TASK-T001 Shell tests/pass.sh PASS"));
     assert!(stdout.contains("---\n"), "stdout: {}", stdout);
     assert!(stdout
         .lines()
@@ -174,7 +176,8 @@ fn verbose_aliases_show_task_details_and_claim_remaining_time() {
     let task_show = run_dow(dir.path(), &["task", "show", "T001", "-v"]);
     assert!(task_show.status.success());
     let task_json: serde_json::Value = serde_json::from_slice(&task_show.stdout).unwrap();
-    assert_eq!(task_json["files"]["test"], serde_json::json!([]));
+    assert_eq!(task_json["test"], serde_json::json!([]));
+    assert!(task_json["files"].get("test").is_none());
 
     let claim = run_dow(dir.path(), &["claim", "T001", "-v"]);
     let stdout = String::from_utf8_lossy(&claim.stdout);

@@ -198,6 +198,11 @@ pub struct TaskCreateArgs {
     #[arg(long)]
     pub files: Option<String>,
 
+    /// Test file paths or shell commands (comma-separated); commands are
+    /// detected by whitespace/shell metacharacters, force with cmd:/file:
+    #[arg(long, allow_hyphen_values = true)]
+    pub test: Option<String>,
+
     /// Dependencies (comma-separated task IDs)
     #[arg(long)]
     pub depends_on: Option<String>,
@@ -256,6 +261,11 @@ pub struct TaskUpdateArgs {
     /// File scopes as JSON; brace expressions and +item/-item updates are supported
     #[arg(long)]
     pub files: Option<String>,
+
+    /// Test file paths or shell commands (comma-separated; +item/-item
+    /// supported; force the kind with cmd:/file:)
+    #[arg(long, allow_hyphen_values = true)]
+    pub test: Option<String>,
 
     /// Dependencies (comma-separated task IDs; +item to append, -item to remove)
     #[arg(long)]

@@ -285,7 +285,7 @@ dev-flow 同时支持 **Claude Code** 和 **OpenAI Codex CLI**，通过共享插
 | `dow issue create/update/close/show/list` | Issue 全生命周期管理 |
 | `dow fix` | `dow doctor --fix` 的兼容别名 |
 | `dow test` | 项目级全量测试 |
-| `dow test <TASK-ID>` | 执行 Task 的 files.test |
+| `dow test <TASK-ID>` | 执行 Task 的 `test` 项（文件路径或命令） |
 | `dow scan` | 项目结构扫描 |
 | `dow version [--set X.Y.Z] [--bump patch]` | 读写多分支 VERSION |
 | `dow iterate [--confirm]` | 交付：归档 + commit + tag + bump |

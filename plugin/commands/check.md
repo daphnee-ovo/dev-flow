@@ -16,6 +16,8 @@ dow doctor
 `dow doctor` performs the current structure, schema and documentation checks.
 Use `dow doctor --fix` when automatic repair is explicitly requested.
 
+`--fix` also migrates legacy layouts to the current format.
+
 ## Notes
 
 - `dow check` and `dow validate` are not current CLI commands.

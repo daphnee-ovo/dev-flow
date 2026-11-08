@@ -27,6 +27,7 @@ function loadFunctions(relativePath, names) {
 
 const views = loadFunctions('dow/dashboard-frontend/views.js', [
   'renderFilesSection',
+  'renderTestSection',
   'renderIssueFiles',
 ]);
 
@@ -34,13 +35,17 @@ const taskHtml = views.renderFilesSection({
   files: {
     create: ['src/new.rs'],
     modify: ['src/main.rs'],
-    test: ['tests/new.rs'],
   },
 });
-assert.match(taskHtml, /files \(3\)/);
+assert.match(taskHtml, /files \(2\)/);
 assert.match(taskHtml, /create:<\/span> src\/new\.rs/);
 assert.match(taskHtml, /modify:<\/span> src\/main\.rs/);
-assert.match(taskHtml, /test:<\/span> tests\/new\.rs/);
+
+const testHtml = views.renderTestSection({ test: ['tests/new.rs', 'bash tests/run.sh'] });
+assert.match(testHtml, /test \(2\)/);
+assert.match(testHtml, /tests\/new\.rs/);
+assert.match(testHtml, /bash tests\/run\.sh/);
+assert.strictEqual(views.renderTestSection({ test: [] }), '');
 
 const issueHtml = views.renderIssueFiles({
   files: {
