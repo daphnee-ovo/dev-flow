@@ -12,6 +12,7 @@ Attend to the injected `dev-flow status` to understand the current state, and ma
   2. Create a task (`dow task create`) or issue (`dow issue create`) that matches the request.
   3. Run `dow claim <TASK-ID or ISSUE-ID>` to declare your work target.
   4. Only then start writing code.
+- **High cohesion**: one task covers one module, function, or feature. Extend an existing task only when the addition is directly related, stays inside the same module, and leaves `complexity` unchanged; otherwise create a new task and wire `depends_on` (prerequisite → current → downstream).
 - Claims expire after 10 minutes (default) — re-claim if still working. Use `--timeout <secs>` (max 1800) for longer tasks.
 - `/fix` is user-triggered. Do not start it automatically from hooks, tests, checks, task completion, or issue creation.
 - Only claim tasks/issues directly related to the current user request. Do NOT claim unrelated items — if the user's request doesn't map to an existing task/issue, create a new one instead of claiming an irrelevant one.
@@ -33,15 +34,17 @@ When receiving a new user message during DEV, assess its relationship to the cur
 - relation: supplement (extends current task) / disruptive (overturns current task premise/approach/acceptance) / independent (unrelated to current task)
 
 Rules:
-- S + supplement → update current task notes/done_when, continue DEV
-- M + supplement → explain impact scope, split new task if needed
+- S + supplement → update current task notes/done_when, continue DEV — only when the addition stays in the same module and keeps `complexity` unchanged; otherwise treat it as independent (new task + `depends_on`)
+- M + supplement → explain impact scope, then split into a new task and wire `depends_on`; do not absorb it into the current task
 - L + supplement → stop DEV, return to SPEC or TASK
 - independent → create new task, do not mix into current task
 - disruptive → pause current task, determine whether to discard/rewrite/split/return to SPEC
 
 Examples:
 - "Add a log line to debug X" → S + supplement → update notes, continue
+- "Add retry to the same API call" → S + supplement → extend the current task (same module, complexity unchanged)
 - "Also need an export CSV button" → M + independent → create new task
+- "Add CSV export for an unrelated report module" → independent → new task with `depends_on`
 - "Can we use Redis instead of in-memory cache?" → L + disruptive → pause, reassess
 
 ### .dev-doc management

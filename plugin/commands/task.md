@@ -53,6 +53,15 @@ Main agent directly:
 
 ## Decomposition Principles
 
+**High cohesion — one task, one module/function/feature**:
+- Each task covers exactly one module, function, or feature.
+- When the work appears to exceed the current scope, classify the extra content first:
+  - **Directly related** — belongs to the same module/function and stays within the current task boundary.
+  - **Prerequisite** — required by this task but owned by another module; it becomes a separate upstream task.
+  - **Downstream** — depends on this task's output; it becomes a separate later task.
+- Extend the current task only when the addition is directly related, preserves cohesion, and leaves `complexity` unchanged. Update `files` and `done_when` together with the scope.
+- Otherwise create a new task and wire the chain with `depends_on` (prerequisite → current → downstream).
+
 **Prioritize vertical slices** (end-to-end features):
 - "Implement user registration: form + validation + API + database + success message"
 - After completion there's verifiable effect
@@ -63,6 +72,7 @@ Main agent directly:
 
 **Red Flags**:
 - done_when is "complete" or "implemented" → must specify as executable verification command or check condition
+- A task title needs "and" to list unrelated modules/functions → split it and express the relationship via `depends_on`
 - Single task can't be independently verified after completion → either merge upstream/downstream or add verification means
 - No dependencies marked → add them
 - Circular dependencies exist → reorganize
