@@ -1216,7 +1216,7 @@ fn test_task_schema_outputs_json() {
         json["fields"]["complexity"]["enum"],
         serde_json::json!(["S", "M", "L"])
     );
-    assert!(json["file_format"]["name_pattern"].is_string());
+    assert!(json.get("file_format").is_none());
 }
 
 // ─── Short ID Tests ─────────────────────────────────────────────────────────

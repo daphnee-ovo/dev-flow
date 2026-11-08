@@ -525,6 +525,10 @@ pub struct DoctorArgs {
     /// Scan and fix every branch under .dev-doc, not just the current branch
     #[arg(long)]
     pub global: bool,
+
+    /// Show per-file auto-fix details
+    #[arg(short = 'v', long)]
+    pub verbose: bool,
 }
 
 // ─── Init ────────────────────────────────────────────────────────────────────

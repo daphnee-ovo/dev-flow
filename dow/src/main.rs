@@ -48,6 +48,7 @@ fn main() {
             cli::DoctorArgs {
                 fix: true,
                 global: false,
+                verbose: false,
             },
             human,
         ),

@@ -1509,7 +1509,6 @@ fn schema(_human: bool) -> Result<i32, DowError> {
                 }
             }
         ],
-        "file_format": "issue_<YYYY-MM-DD>_<seq>.md",
         "id_format": "ISSUE-I### (3-digit zero-padded sequence)"
     });
 

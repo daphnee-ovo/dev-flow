@@ -2452,12 +2452,6 @@ fn schema(_human: bool) -> Result<i32, DowError> {
                 "items": "string",
                 "description": "Acceptance criteria for task completion"
             }
-        },
-        "file_format": {
-            "name_pattern": "task_YYYY-MM-DD_N.md",
-            "done_prefix": "done_task_YYYY-MM-DD_N.md",
-            "frontmatter": ["title", "nums"],
-            "item_format": "- [ ] TASK-TXXX: <title>"
         }
     });
 

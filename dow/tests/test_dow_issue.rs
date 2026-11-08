@@ -1064,7 +1064,7 @@ fn test_issue_schema() {
     assert!(files["properties"]["create"].is_object());
     assert!(files["properties"]["modify"].is_object());
 
-    assert!(json["file_format"].as_str().unwrap().contains("issue_"));
+    assert!(json.get("file_format").is_none());
     assert!(json["id_format"].as_str().unwrap().contains("ISSUE-I"));
 }
 

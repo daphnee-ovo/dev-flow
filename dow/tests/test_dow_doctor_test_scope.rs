@@ -102,7 +102,7 @@ fn doctor_fix_migrates_legacy_files_test_to_top_level_block() {
     let content = fs::read_to_string(doc.join("task/task_2026-07-12.md")).unwrap();
     assert!(content.contains("      test: [tests/a.rs, bash tests/run.sh]"));
 
-    let output = run_dow(dir.path(), &["doctor", "--fix", "--global"]);
+    let output = run_dow(dir.path(), &["doctor", "--fix", "--global", "-v"]);
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(
         result["fixed"].as_array().unwrap().iter().any(|item| item
@@ -216,7 +216,7 @@ fn doctor_fix_renames_archive_column_and_keeps_rows() {
     let _doc = setup_project(dir.path());
     create_legacy_archive(dir.path());
 
-    let output = run_dow(dir.path(), &["doctor", "--fix", "--global"]);
+    let output = run_dow(dir.path(), &["doctor", "--fix", "--global", "-v"]);
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(
         result["fixed"].as_array().unwrap().iter().any(|item| item
@@ -278,7 +278,7 @@ fn doctor_global_detects_and_fixes_other_branches() {
         warnings(&result)
     );
 
-    let output = run_dow(dir.path(), &["doctor", "--global", "--fix"]);
+    let output = run_dow(dir.path(), &["doctor", "--global", "--fix", "-v"]);
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(
         result["fixed"].as_array().unwrap().iter().any(|item| item

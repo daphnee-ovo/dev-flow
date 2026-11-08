@@ -22,3 +22,4 @@
 - 22:12 update dev-flow docs
 - 22:20 feat: replace issue source with per-issue type
 - 22:38 refactor: Switch task/issue filename validation to per-day files
+- 23:29 refactor: store tasks and issues in per-day files

@@ -34,7 +34,7 @@ fn setup_env(dir: &Path) -> PathBuf {
 
 fn run_fix(dir: &Path) -> serde_json::Value {
     let output = Command::new(env!("CARGO_BIN_EXE_dow"))
-        .arg("fix")
+        .args(["doctor", "--fix", "-v"])
         .current_dir(dir)
         .output()
         .unwrap();

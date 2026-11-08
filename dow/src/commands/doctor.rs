@@ -149,6 +149,10 @@ pub fn run(args: DoctorArgs, human: bool) -> Result<i32, DowError> {
 
     let pass = errors.is_empty();
 
+    if !args.verbose {
+        fixed = summarize_fixed(&fixed, &roots);
+    }
+
     // Silent principle: if no issues and nothing fixed, exit 0 with no output
     if pass && warnings.is_empty() && fixed.is_empty() {
         return Ok(0);
@@ -1263,6 +1267,44 @@ fn insert_fm_field(content: &str, key: &str, value: &str) -> String {
 // ══════════════════════════════════════════════════════════════════════════════
 // Human output
 // ══════════════════════════════════════════════════════════════════════════════
+
+/// Replace per-file auto-fix details with count summaries for the default
+/// (non-verbose) output; `dow doctor -v` prints the raw entries instead.
+fn summarize_fixed(fixed: &[String], roots: &[PathBuf]) -> Vec<String> {
+    if fixed.is_empty() {
+        return Vec::new();
+    }
+    let suffix = "item(s) auto-fixed (use `dow doctor -v` for details)";
+    if roots.len() <= 1 {
+        return vec![format!("{} {}", fixed.len(), suffix)];
+    }
+
+    let branches: Vec<String> = roots
+        .iter()
+        .filter_map(|root| root.file_name().map(|name| name.to_string_lossy().to_string()))
+        .collect();
+
+    let mut per_branch: BTreeMap<String, usize> = BTreeMap::new();
+    let mut other = 0usize;
+    for item in fixed {
+        match branches
+            .iter()
+            .find(|branch| item.starts_with(&format!("{}: ", branch)))
+        {
+            Some(branch) => *per_branch.entry(branch.clone()).or_default() += 1,
+            None => other += 1,
+        }
+    }
+
+    let mut summary = Vec::new();
+    for (branch, count) in per_branch {
+        summary.push(format!("{}: {} {}", branch, count, suffix));
+    }
+    if other > 0 {
+        summary.push(format!("{} {}", other, suffix));
+    }
+    summary
+}
 
 fn print_human(result: &DoctorOutput, phase: &str) {
     println!("[dow doctor] .dev-doc diagnostic report");
