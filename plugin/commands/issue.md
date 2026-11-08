@@ -21,10 +21,10 @@ Ask user (can get from parameters):
 
 ### 2. Determine File
 
-Check if today's `other` source issue file already exists:
+Check if today's issue file already exists:
 
 ```bash
-dow issue list | grep 'other'
+ls .dev-doc/<DOC_ROOT>/issue/issue_$(date +%F)_*.md 2>/dev/null
 ```
 
 - If exists and file has reasonable issue count (<10) → append to existing file
@@ -33,19 +33,19 @@ dow issue list | grep 'other'
 ### 3. Create Issue
 
 ```bash
-dow issue create --title "..." --severity P1 --location "file:line" --desc "..." --source other \
+dow issue create --title "..." --severity P1 --location "file:line" --desc "..." --type other \
   --file '{"modify":["src/bug.rs"]}'
 ```
 
 Also supports stdin JSON. The input can be one object or an array; an array is
 created as one batch and receives IDs in input order:
 ```bash
-echo '{"title":"bug","severity":"P0","location":"main.rs:10","desc":"crash on startup","reproduce":"run command","source":"other","files":{"modify":["main.rs"]}}' | dow issue create
-echo '[{"title":"bug 1","severity":"P1","location":"a.rs:1","desc":"...","reproduce":"...","source":"other","files":{"modify":["a.rs"]}},{"title":"bug 2","severity":"P1","location":"b.rs:2","desc":"...","reproduce":"...","source":"other","files":{"create":["b.rs"]}}]' | dow issue create
+echo '{"title":"bug","severity":"P0","location":"main.rs:10","desc":"crash on startup","reproduce":"run command","type":"other","files":{"modify":["main.rs"]}}' | dow issue create
+echo '[{"title":"bug 1","severity":"P1","location":"a.rs:1","desc":"...","reproduce":"...","type":"other","files":{"modify":["a.rs"]}},{"title":"bug 2","severity":"P1","location":"b.rs:2","desc":"...","reproduce":"...","type":"other","files":{"create":["b.rs"]}}]' | dow issue create
 ```
 
 The required fields are `title`, `severity`, `location`, `desc`, `reproduce`,
-`source`, and `files`. Within `files`, `create` and `modify` are individually
+`type`, and `files`. Within `files`, `create` and `modify` are individually
 optional, but at least one must contain a non-empty path:
 
 Create and update failures report all missing or invalid fields in one response.
@@ -102,6 +102,6 @@ resolve → update → close sequence.
 ## Notes
 
 - Main agent executes directly, doesn't launch subagent
-- Manual creation normally uses `source: other`; test failures use
-  `source: test` and are created by `dow test`.
+- Manual creation normally uses `type: other`; test failures use
+  `type: test` and are created by `dow test`.
 - Creation does not auto-fix; the user explicitly invokes /fix when repair is wanted.

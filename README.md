@@ -195,7 +195,7 @@ The plugin maintains a `.dev-doc/` directory in your project, organized by branc
     ├── PRD.md             # Product requirements
     ├── SPEC.md            # Technical specification
     ├── task/              # Task files (task_<date>_<seq>.md)
-    └── issue/             # Issue tracking (issue_<source>_<date>_<seq>.md)
+    └── issue/             # Issue tracking (issue_<date>_<seq>.md)
 ```
 
 ### Iteration Management

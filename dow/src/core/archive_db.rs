@@ -1,3 +1,42 @@
+// FrameworkTree
+// archive_db.rs
+// ├── struct IterationRecord
+// ├── struct TaskRecord
+// ├── struct IssueRecord
+// ├── open_or_create()
+// ├── archive_base()
+// ├── create_tables()
+// ├── insert_iteration()
+// ├── insert_doc()
+// ├── has_legacy_test_column()
+// ├── migrate_test_column()
+// ├── insert_task()
+// ├── insert_issue()
+// ├── insert_changelog()
+// ├── struct IterationSummary
+// ├── list_iterations()
+// ├── get_doc()
+// ├── query_tasks()
+// ├── query_issues()
+// ├── query_changelog()
+// ├── find_active_iteration()
+// ├── mark_iteration_revoked()
+// ├── get_stats()
+// ├── parse_task_file()
+// ├── parse_issue_file()
+// ├── parse_changelog()
+// ├── parse_archive_dir_name()
+// ├── migrate_archive_dir()
+// ├── parse_frontmatter_field()
+// ├── strip_field()
+// ├── split_id_title()
+// ├── normalize_task_id()
+// ├── normalize_array()
+// ├── extract_json_array()
+// ├── extract_date_from_dir()
+// ├── mod tests
+// └── test_migrate_drops_mode_column_preserving_data()
+
 // dow/src/core/
 // ├── archive_db.rs  -- SQLite archive storage (schema, read/write, parsing)
 //
@@ -811,13 +850,16 @@ pub fn parse_issue_file(filename: &str, content: &str) -> Vec<IssueRecord> {
             let mut actual = None;
             let mut reproduce = None;
             let mut fix = None;
+            let mut issue_type = None;
 
             i += 1;
             while i < lines.len() && !lines[i].starts_with("- [") {
                 let sub = lines[i].trim();
                 if sub.starts_with("- ") {
                     let field = &sub[2..];
-                    if let Some(val) = strip_field(field, "severity:") {
+                    if let Some(val) = strip_field(field, "type:") {
+                        issue_type = Some(val);
+                    } else if let Some(val) = strip_field(field, "severity:") {
                         severity = Some(val);
                     } else if let Some(val) = strip_field(field, "location:") {
                         location = Some(val);
@@ -851,7 +893,7 @@ pub fn parse_issue_file(filename: &str, content: &str) -> Vec<IssueRecord> {
 
             issues.push(IssueRecord {
                 source_file: filename.to_string(),
-                source_type: source_type.clone(),
+                source_type: issue_type.clone().or_else(|| source_type.clone()),
                 issue_id,
                 title,
                 resolved,

@@ -1,3 +1,19 @@
+// FrameworkTree
+// show.rs
+// ├── struct OrderedShowOutput
+// ├── impl OrderedShowOutput
+// ├── serialize()
+// ├── run()
+// ├── ordered_show_output()
+// ├── field_available()
+// ├── parse_fields()
+// ├── select_fields()
+// ├── print_human()
+// ├── print_task_field()
+// ├── string_field()
+// ├── display_value()
+// └── kind_name()
+
 use crate::core::item_id::{self, ItemKind};
 use crate::error::DowError;
 use crate::output;
@@ -36,6 +52,7 @@ const TASK_DEFAULT_FIELDS: &[&str] = &[
 const ISSUE_DEFAULT_FIELDS: &[&str] = &[
     "id",
     "title",
+    "type",
     "severity",
     "description",
     "reproduce",
@@ -58,6 +75,7 @@ const TASK_FIELDS: &[&str] = &[
 const ISSUE_FIELDS: &[&str] = &[
     "id",
     "title",
+    "type",
     "severity",
     "location",
     "description",
@@ -265,6 +283,7 @@ fn print_human(kind: ItemKind, value: &Value) {
             println!("━━━━━━━━━━━━━━━━━━━━━━");
             println!("  Title:       {}", title);
             for (field, label) in [
+                ("type", "Type"),
                 ("severity", "Severity"),
                 ("description", "Description"),
                 ("reproduce", "Reproduce"),

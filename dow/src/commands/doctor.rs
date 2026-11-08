@@ -1,3 +1,36 @@
+// FrameworkTree
+// doctor.rs
+// ├── struct DoctorOutput
+// ├── run()
+// ├── doc_roots()
+// ├── prefix_for()
+// ├── check_doc_root()
+// ├── check_changelog()
+// ├── check_tasks()
+// ├── check_task_nums()
+// ├── check_legacy_test_scope()
+// ├── check_archive_test_column()
+// ├── check_issues()
+// ├── check_time_sync()
+// ├── check_phase_files()
+// ├── check_spec_ac()
+// ├── check_test_report()
+// ├── check_directories()
+// ├── check_gitignore()
+// ├── check_stale_root_files()
+// ├── check_legacy_doc_dir()
+// ├── run_auto_fix()
+// ├── fix_issue_file()
+// ├── fix_task_file()
+// ├── migrate_issue_files_to_per_item_type()
+// ├── extract_frontmatter_source()
+// ├── strip_frontmatter_source()
+// ├── insert_item_types()
+// ├── fix_issue_rename()
+// ├── fix_task_rename()
+// ├── insert_fm_field()
+// └── print_human()
+
 // dow/src/commands/
 // ├── doctor.rs  -- dow doctor (merged check + validate + fix)
 //
@@ -658,6 +691,12 @@ fn run_auto_fix(doc_root: &Path, global: bool) -> (Vec<String>, Vec<String>) {
 
     // Fix issue files
     let issue_dir = doc_root.join("issue");
+    if global {
+        // Migrate legacy file-level `source` to per-issue `type` before
+        // validating individual files, so old files are not reported as
+        // missing the new field.
+        migrate_issue_files_to_per_item_type(&issue_dir, &mut fixed, &mut unfixable);
+    }
     if issue_dir.is_dir() {
         if let Ok(entries) = fs::read_dir(&issue_dir) {
             for entry in entries.flatten() {
@@ -689,9 +728,6 @@ fn run_auto_fix(doc_root: &Path, global: bool) -> (Vec<String>, Vec<String>) {
             }
         }
     }
-
-    // Fix issue filenames missing source: extract from frontmatter and rename
-    fix_issue_filename_source(&issue_dir, &mut fixed);
 
     // Fix issue state consistency: add closed_ prefix to fully checked issue files
     fix_issue_rename(&issue_dir, &mut fixed);
@@ -796,20 +832,14 @@ fn fix_issue_file(path: &Path) -> (Vec<String>, Vec<String>) {
     for error in &errors {
         match error.kind {
             doc_validator::ErrorKind::MissingFrontmatter => {
-                let source = extract_source_from_filename(&filename).unwrap_or("other");
                 let item_count = new_content.lines().filter(|l| l.starts_with("- [")).count();
-                let fm = format!("---\nsource: {}\nnums: {}\n---\n\n", source, item_count);
+                let fm = format!("---\nnums: {}\n---\n\n", item_count);
                 new_content = format!("{}{}", fm, new_content);
                 needs_write = true;
                 fixed.push(format!("{}: added frontmatter", filename));
             }
             doc_validator::ErrorKind::MissingRequiredField if error.fixable => {
-                if error.message.contains("source") {
-                    let source = extract_source_from_filename(&filename).unwrap_or("other");
-                    new_content = insert_fm_field(&new_content, "source", source);
-                    needs_write = true;
-                    fixed.push(format!("{}: added source field", filename));
-                } else if error.message.contains("nums") {
+                if error.message.contains("nums") {
                     let item_count = new_content.lines().filter(|l| l.starts_with("- [")).count();
                     new_content = insert_fm_field(&new_content, "nums", &item_count.to_string());
                     needs_write = true;
@@ -819,6 +849,21 @@ fn fix_issue_file(path: &Path) -> (Vec<String>, Vec<String>) {
             _ => {
                 unfixable.push(format!("{}: {}", filename, error.message));
             }
+        }
+    }
+
+    if errors
+        .iter()
+        .any(|error| error.message.contains("missing type field"))
+    {
+        let (with_types, inserted) = insert_item_types(&new_content, "other");
+        if inserted > 0 {
+            new_content = with_types;
+            needs_write = true;
+            fixed.push(format!(
+                "{}: added type (other) to {} item(s)",
+                filename, inserted
+            ));
         }
     }
 
@@ -892,8 +937,15 @@ fn fix_task_file(path: &Path) -> (Vec<String>, Vec<String>) {
     (fixed, unfixable)
 }
 
-/// Rename issue files with all items checked to closed_ prefix
-fn fix_issue_filename_source(issue_dir: &Path, fixed: &mut Vec<String>) {
+/// Migrate legacy issue files to the per-issue `type` layout:
+/// inject `- type: <source>` into items that lack it, drop the frontmatter
+/// `source` field, and rename `issue_<source>_<date>_<seq>.md` to
+/// `issue_<date>_<seq>.md`.
+fn migrate_issue_files_to_per_item_type(
+    issue_dir: &Path,
+    fixed: &mut Vec<String>,
+    unfixable: &mut Vec<String>,
+) {
     if !issue_dir.is_dir() {
         return;
     }
@@ -903,63 +955,84 @@ fn fix_issue_filename_source(issue_dir: &Path, fixed: &mut Vec<String>) {
     };
     for entry in entries {
         let name = entry.file_name().to_string_lossy().to_string();
-        if !name.ends_with(".md") {
-            continue;
-        }
-        let (prefix, rest) = if name.starts_with("closed_issue_") {
+        let (prefix, rest) = if name.starts_with("closed_issue_") && name.ends_with(".md") {
             (
                 "closed_issue_",
                 &name["closed_issue_".len()..name.len() - 3],
             )
-        } else if name.starts_with("issue_") {
+        } else if name.starts_with("issue_") && name.ends_with(".md") {
             ("issue_", &name["issue_".len()..name.len() - 3])
         } else {
             continue;
         };
 
-        // Check if source is missing: rest starts with date (YYYY-MM-DD) not a source word
-        let parts: Vec<&str> = rest.split('_').collect();
-        if parts.is_empty() {
-            continue;
-        }
-        // If first part contains '-' it's likely a date, meaning source is missing
-        if !parts[0].contains('-') {
-            continue;
-        }
-
-        // Source is missing — extract from file frontmatter
         let content = match fs::read_to_string(entry.path()) {
             Ok(c) => c,
             Err(_) => continue,
         };
-        let source_owned = extract_source_from_frontmatter(&content);
-        let source = source_owned.as_deref().unwrap_or("other");
-        let new_name = format!(
-            "{}{}_{}_{}.md",
-            prefix,
-            source,
-            parts[0],
-            parts.get(1).unwrap_or(&"1")
-        );
-        if new_name == name {
+
+        // Legacy source: frontmatter value, else the filename segment when the
+        // filename still carries `<source>_<date>_<seq>`.
+        let frontmatter_source = extract_frontmatter_source(&content);
+        let filename_source = rest
+            .split('_')
+            .next()
+            .filter(|part| !part.contains('-'))
+            .map(str::to_string);
+        let source = frontmatter_source.clone().or(filename_source);
+        let Some(source) = source else {
+            continue;
+        };
+
+        let mut migrated = content.clone();
+        if frontmatter_source.is_some() {
+            migrated = strip_frontmatter_source(&migrated);
+        }
+        let (with_types, inserted) = insert_item_types(&migrated, &source);
+        migrated = with_types;
+
+        let mut new_name = name.clone();
+        if let Some(after) = rest.strip_prefix(&format!("{}_", source)) {
+            new_name = format!("{}{}.md", prefix, after);
+        }
+
+        if migrated == content && new_name == name {
             continue;
         }
-        let new_path = issue_dir.join(&new_name);
-        if new_path.exists() {
-            continue;
+
+        if migrated != content {
+            if let Err(error) = fs::write(entry.path(), &migrated) {
+                unfixable.push(format!("{}: write failed - {}", name, error));
+                continue;
+            }
         }
-        if let Err(e) = fs::rename(entry.path(), &new_path) {
-            eprintln!(
-                "[dow doctor] warning: failed to rename {} -> {}: {}",
-                name, new_name, e
-            );
-        } else {
-            fixed.push(format!("{}: renamed to {} (added source)", name, new_name));
+
+        let mut message = format!("{}: migrated to per-issue type", name);
+        if inserted > 0 {
+            message.push_str(&format!(" (added type to {} item(s))", inserted));
         }
+
+        if new_name != name {
+            let new_path = issue_dir.join(&new_name);
+            if new_path.exists() {
+                unfixable.push(format!(
+                    "{}: cannot rename to {}, target already exists",
+                    name, new_name
+                ));
+                fixed.push(message);
+                continue;
+            }
+            if let Err(error) = fs::rename(entry.path(), &new_path) {
+                unfixable.push(format!("{}: rename failed - {}", name, error));
+                continue;
+            }
+            message.push_str(&format!(", renamed to {}", new_name));
+        }
+        fixed.push(message);
     }
 }
 
-fn extract_source_from_frontmatter(content: &str) -> Option<String> {
+fn extract_frontmatter_source(content: &str) -> Option<String> {
     let mut in_frontmatter = false;
     for line in content.lines() {
         if line.trim() == "---" {
@@ -979,6 +1052,74 @@ fn extract_source_from_frontmatter(content: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Remove the frontmatter `source` line, keeping the rest of the file intact.
+fn strip_frontmatter_source(content: &str) -> String {
+    let mut out = Vec::new();
+    let mut in_frontmatter = false;
+    let mut closed = false;
+    for line in content.lines() {
+        if line.trim() == "---" {
+            if !in_frontmatter {
+                in_frontmatter = true;
+            } else if !closed {
+                closed = true;
+            }
+            out.push(line.to_string());
+            continue;
+        }
+        if in_frontmatter && !closed && line.starts_with("source:") {
+            continue;
+        }
+        out.push(line.to_string());
+    }
+    let mut result = out.join("\n");
+    if content.ends_with('\n') && !result.ends_with('\n') {
+        result.push('\n');
+    }
+    result
+}
+
+/// Insert `- type: <issue_type>` right after the title line of every issue
+/// item that lacks it. Returns the new content and how many entries were
+/// augmented.
+fn insert_item_types(content: &str, issue_type: &str) -> (String, usize) {
+    let lines: Vec<&str> = content.lines().collect();
+    let is_entry = |line: &str| line.starts_with("- [ ]") || line.starts_with("- [x]");
+
+    let mut out = Vec::new();
+    let mut inserted = 0;
+
+    for (index, line) in lines.iter().enumerate() {
+        out.push(line.to_string());
+        if !is_entry(line) {
+            continue;
+        }
+
+        let mut has_type = false;
+        for next in lines.iter().skip(index + 1) {
+            if is_entry(next) {
+                break;
+            }
+            let trimmed = next.trim();
+            if trimmed.starts_with("- type:") || trimmed.starts_with("- type：") {
+                has_type = true;
+                break;
+            }
+        }
+
+        if !has_type {
+            out.push(format!("  - type: {}", issue_type));
+            inserted += 1;
+        }
+    }
+
+    let mut result = out.join("\n");
+    if content.ends_with('\n') && !result.ends_with('\n') {
+        result.push('\n');
+    }
+    (result, inserted)
 }
 
 fn fix_issue_rename(issue_dir: &Path, fixed: &mut Vec<String>) {
@@ -1057,19 +1198,6 @@ fn fix_task_rename(task_dir: &Path, fixed: &mut Vec<String>) {
 // ══════════════════════════════════════════════════════════════════════════════
 // Utility functions
 // ══════════════════════════════════════════════════════════════════════════════
-
-fn extract_source_from_filename(filename: &str) -> Option<&str> {
-    let stem = filename.strip_suffix(".md")?;
-    let rest = if stem.starts_with("closed_issue_") {
-        &stem["closed_issue_".len()..]
-    } else if stem.starts_with("issue_") {
-        &stem["issue_".len()..]
-    } else {
-        return None;
-    };
-    // source_YYYY-MM-DD_seq
-    rest.split('_').next()
-}
 
 fn insert_fm_field(content: &str, key: &str, value: &str) -> String {
     if !content.starts_with("---") {

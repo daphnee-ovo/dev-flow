@@ -1,3 +1,22 @@
+// FrameworkTree
+// test_runner.rs
+// ├── enum TestRunStatus
+// ├── impl TestRunStatus
+// ├── from()
+// ├── struct TestOutput
+// ├── struct RunResult
+// ├── struct TaskTestCheck
+// ├── run()
+// ├── check_task_test()
+// ├── check_task_test_verbose()
+// ├── execute_target()
+// ├── execute_target_with_progress()
+// ├── failure_message()
+// ├── precondition_result()
+// ├── create_test_issues()
+// ├── failure_summary()
+// └── print_result()
+
 use super::test_adapters::{self, TestTarget};
 use super::test_config;
 use super::test_execution::{
@@ -197,7 +216,7 @@ fn create_test_issues(target: &TestTarget, summary: &TestSummary, project_root: 
                 location,
                 desc: failure.raw_message(),
                 reproduce,
-                source: "test".to_string(),
+                issue_type: "test".to_string(),
                 files_modify: failure.files.clone(),
                 files_create: vec![],
             }

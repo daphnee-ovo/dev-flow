@@ -15,8 +15,8 @@
     │   ├── task_<YYYY-MM-DD>_<seq>.md          # 活跃任务
     │   └── done_task_<YYYY-MM-DD>_<seq>.md     # 已完成
     └── issue/                             # 问题追踪
-        ├── issue_<source>_<date>_<seq>.md      # 未关闭
-        └── closed_issue_<source>_<date>_<seq>.md # 已关闭
+        ├── issue_<date>_<seq>.md               # 未关闭
+        └── closed_issue_<date>_<seq>.md        # 已关闭
 ```
 
 ## 多分支模式
@@ -73,22 +73,21 @@ task/
 
 ### Issue 文件命名
 
-**格式**：`issue_<source>_<YYYY-MM-DD>_<seq>.md`
+**格式**：`issue_<YYYY-MM-DD>_<seq>.md`
 
-- `source`：产出来源，固定值为 `test` / `other` / `audit`；Task 关闭门禁仍由 `dow test TASK-ID` 执行，不再产生独立 devtest 来源
 - `YYYY-MM-DD`：创建日期
-- `seq`：当天该来源的序号（从 1 开始，按 source+date 计数）
+- `seq`：当天序号（从 1 开始，按 date 计数；一次 `dow issue create` 批量写入同一文件）
+- 每个 issue 条目持有 `type` 字段：`test` / `other` / `audit`（`test` 由 `dow test` 创建，`audit` 由审计创建，其余为 `other`）
 
 **关闭标记**：加 `closed_` 前缀
 
 **示例**：
 ```
 issue/
-├── issue_test_2026-05-14_1.md              # /test 在 5月14日发现的第 1 个 issue
-├── issue_test_2026-05-14_2.md              # /test 在 5月14日发现的第 2 个 issue
-├── issue_other_2026-05-15_1.md             # 手动或其他来源创建
-├── closed_issue_test_2026-05-14_1.md       # 已关闭
-└── closed_issue_other_2026-05-15_1.md      # 已关闭
+├── issue_2026-05-14_1.md                   # 5月14日第 1 个文件（可含多个 issue）
+├── issue_2026-05-15_1.md                   # 5月15日创建
+├── closed_issue_2026-05-14_1.md            # 已关闭
+└── closed_issue_2026-05-15_1.md            # 已关闭
 ```
 
 **创建新 issue 文件**：通过 `dow issue create`（JSON 或参数形式）创建，格式可先用 `dow issue schema` 查询。输入统一使用嵌套 `files` 对象：CLI 传 `--file '{"modify":["src/a.rs"]}'`，stdin JSON 将其放在顶层 `files` 下；`create`、`modify` 至少一个必须包含非空路径。生成的 Markdown 仍保持现有 `files_modify`/`files_create` 字段。
@@ -257,4 +256,4 @@ tests/
 - SPEC 中定义了接口/行为 → TASK 阶段拆出"编写测试"任务
 - DEV 阶段实现功能时同步编写测试
 - Task 关闭前由 `dow task done TASK-ID` 自动调用 `dow test TASK-ID`
-- `dow test` 的失败输出由 CLI 原样返回并创建 `source: test` ISSUE；前置条件失败不创建 ISSUE
+- `dow test` 的失败输出由 CLI 原样返回并创建 `type: test` ISSUE；前置条件失败不创建 ISSUE

@@ -1,9 +1,9 @@
 ---
-source: audit
 nums: 1
 ---
 
 - [x] ISSUE-I001：guard misparses heredoc Bash writes as a filesystem path
+  - type: audit
   - severity: P1
   - location：dow/src/hooks/guard.rs:1236
   - description：tokenize_shell returns None for heredoc syntax, so extract_write_targets_from_command falls back to returning the raw command string as a write target. The guard then evaluates that string as a path: legitimate writes are denied with a nonsense path plus a bogus dow task update --files suggestion, and in DEV with a claim the raw string can accidentally satisfy the ends_with file-scope check and be allowed. Also reached by other unparsable syntax such as command substitution, backticks, process substitution and unbalanced quotes.

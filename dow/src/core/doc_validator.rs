@@ -1,3 +1,42 @@
+// FrameworkTree
+// doc_validator.rs
+// ├── struct ValidationError
+// ├── enum ErrorKind
+// ├── struct IssueSpec
+// ├── struct TaskSpec
+// ├── parse_issue_spec()
+// ├── parse_task_spec()
+// ├── extract_enum_values()
+// ├── extract_complexity_values()
+// ├── extract_first_backtick_value()
+// ├── validate_issue_file()
+// ├── validate_task_file()
+// ├── validate_issue_filename()
+// ├── validate_task_filename()
+// ├── validate_issue_content()
+// ├── validate_task_content()
+// ├── check_task_item_fields()
+// ├── validate_all_issues()
+// ├── validate_all_tasks()
+// ├── validate_spec()
+// ├── validate_all()
+// ├── validate_status_yaml()
+// ├── validate_issue_consistency()
+// ├── validate_no_illegal_files()
+// ├── format_errors_human()
+// ├── is_valid_date()
+// ├── extract_frontmatter()
+// ├── extract_fm_value()
+// ├── validate_issue_item_seq()
+// ├── validate_task_item_seq()
+// ├── extract_spec_acs_from_file()
+// ├── struct IgnoreSet
+// ├── build_ignore_set()
+// ├── should_ignore()
+// ├── mod tests
+// ├── test_unclosed_frontmatter_reported_as_invalid()
+// └── test_well_formed_frontmatter_not_invalid()
+
 // dow/src/core/
 // ├── doc_validator.rs  -- .dev-doc file validity validation
 //    Embed specifications from references/binary/.dev-doc/*.md at compile time, parse and validate files at runtime
@@ -34,7 +73,7 @@ pub enum ErrorKind {
 
 /// Validation rules parsed from ISSUE.md specification
 struct IssueSpec {
-    valid_sources: Vec<String>,
+    valid_types: Vec<String>,
     valid_severities: Vec<String>,
 }
 
@@ -47,14 +86,14 @@ struct TaskSpec {
 
 /// Parse ISSUE.md specification
 fn parse_issue_spec() -> IssueSpec {
-    let mut valid_sources = Vec::new();
+    let mut valid_types = Vec::new();
     let mut valid_severities = Vec::new();
 
     for line in REF_ISSUE.lines() {
         // Extract enum values from field description table
-        // Format: | source | `test` / `other` / `audit` | ... |
-        if line.contains("| source") || line.contains("| source") {
-            valid_sources = extract_enum_values(line);
+        // Format: | type | `test` / `other` / `audit` | ... |
+        if line.contains("| type ") {
+            valid_types = extract_enum_values(line);
         }
         if line.contains("| severity") {
             valid_severities = extract_enum_values(line);
@@ -62,8 +101,8 @@ fn parse_issue_spec() -> IssueSpec {
     }
 
     // fallback
-    if valid_sources.is_empty() {
-        valid_sources = vec![
+    if valid_types.is_empty() {
+        valid_types = vec![
             "test".into(),
             "other".into(),
             "audit".into(),
@@ -74,7 +113,7 @@ fn parse_issue_spec() -> IssueSpec {
     }
 
     IssueSpec {
-        valid_sources,
+        valid_types,
         valid_severities,
     }
 }
@@ -203,7 +242,7 @@ pub fn validate_issue_file(path: &Path) -> Vec<ValidationError> {
         .to_string();
 
     // 1. Filename validation
-    if let Some(e) = validate_issue_filename(&filename, &spec) {
+    if let Some(e) = validate_issue_filename(&filename) {
         errors.push(e);
     }
 
@@ -245,67 +284,48 @@ pub fn validate_task_file(path: &Path) -> Vec<ValidationError> {
 }
 
 /// Validate issue filename
-/// Valid format: issue_<source>_<YYYY-MM-DD>_<seq>.md or closed_issue_<source>_<YYYY-MM-DD>_<seq>.md
-fn validate_issue_filename(filename: &str, spec: &IssueSpec) -> Option<ValidationError> {
+/// Valid format: issue_<YYYY-MM-DD>_<seq>.md or closed_issue_<YYYY-MM-DD>_<seq>.md
+fn validate_issue_filename(filename: &str) -> Option<ValidationError> {
     let stem = filename.strip_suffix(".md")?;
-    let parts: Vec<&str> = if stem.starts_with("closed_issue_") {
-        stem["closed_issue_".len()..].splitn(4, '_').collect()
+    let name_part = if stem.starts_with("closed_issue_") {
+        &stem["closed_issue_".len()..]
     } else if stem.starts_with("issue_") {
-        stem["issue_".len()..].splitn(4, '_').collect()
+        &stem["issue_".len()..]
     } else {
         return Some(ValidationError {
             file: filename.to_string(),
             kind: ErrorKind::BadFilename,
-            message: "Filename does not conform to specification (should be issue_<source>_<YYYY-MM-DD>_<seq>.md)".into(),
+            message: "Filename does not conform to specification (should be issue_<YYYY-MM-DD>_<seq>.md)".into(),
             fixable: false,
         });
     };
 
-    // Need at least source + date + seq = parts obtained from splitn(4, '_')
-    // Actual: source_YYYY-MM-DD_seq → splitn(4, '_') → [source, YYYY-MM-DD, seq]
-    // issue_test_2026-05-29_1.md → after removing prefix → "test_2026-05-29_1"
-    // splitn(4, '_') → ["test", "2026-05-29", "1"]
-    if parts.len() < 3 {
-        return Some(ValidationError {
-            file: filename.to_string(),
-            kind: ErrorKind::BadFilename,
-            message: "Filename missing required parts (need source, date, sequence number)".into(),
-            fixable: false,
-        });
-    }
+    // name_part should be "YYYY-MM-DD_seq", split at last underscore
+    if let Some(last_underscore) = name_part.rfind('_') {
+        let date = &name_part[..last_underscore];
+        let seq = &name_part[last_underscore + 1..];
 
-    let source = parts[0];
-    if !spec.valid_sources.iter().any(|s| s == source) {
+        if !is_valid_date(date) {
+            return Some(ValidationError {
+                file: filename.to_string(),
+                kind: ErrorKind::BadFilename,
+                message: format!("date '{}' is invalid (expected YYYY-MM-DD)", date),
+                fixable: false,
+            });
+        }
+        if seq.parse::<u32>().is_err() {
+            return Some(ValidationError {
+                file: filename.to_string(),
+                kind: ErrorKind::BadFilename,
+                message: format!("sequence '{}' is not a valid number", seq),
+                fixable: false,
+            });
+        }
+    } else {
         return Some(ValidationError {
             file: filename.to_string(),
             kind: ErrorKind::BadFilename,
-            message: format!(
-                "source '{}' is invalid, valid values: {}",
-                source,
-                spec.valid_sources.join("/")
-            ),
-            fixable: false,
-        });
-    }
-
-    // Validate date format YYYY-MM-DD
-    let date = parts[1];
-    if !is_valid_date(date) {
-        return Some(ValidationError {
-            file: filename.to_string(),
-            kind: ErrorKind::BadFilename,
-            message: format!("Date '{}' format is invalid (need YYYY-MM-DD)", date),
-            fixable: false,
-        });
-    }
-
-    // Validate sequence number is numeric
-    let seq = parts[2];
-    if seq.parse::<u32>().is_err() {
-        return Some(ValidationError {
-            file: filename.to_string(),
-            kind: ErrorKind::BadFilename,
-            message: format!("Sequence number '{}' is not a valid number", seq),
+            message: "Filename missing required parts (need date, sequence number)".into(),
             fixable: false,
         });
     }
@@ -384,28 +404,6 @@ fn validate_issue_content(filename: &str, content: &str, spec: &IssueSpec) -> Ve
         });
     } else {
         let fm = extract_frontmatter(content);
-        // source field
-        if let Some(source_val) = extract_fm_value(&fm, "source") {
-            if !spec.valid_sources.contains(&source_val) {
-                errors.push(ValidationError {
-                    file: filename.to_string(),
-                    kind: ErrorKind::InvalidFieldValue,
-                    message: format!(
-                        "frontmatter source '{}' is invalid, valid values: {}",
-                        source_val,
-                        spec.valid_sources.join("/")
-                    ),
-                    fixable: false,
-                });
-            }
-        } else {
-            errors.push(ValidationError {
-                file: filename.to_string(),
-                kind: ErrorKind::MissingRequiredField,
-                message: "frontmatter missing source field".into(),
-                fixable: true,
-            });
-        }
         // nums field
         if extract_fm_value(&fm, "nums").is_none() {
             errors.push(ValidationError {
@@ -417,15 +415,24 @@ fn validate_issue_content(filename: &str, content: &str, spec: &IssueSpec) -> Ve
         }
     }
 
-    // Check severity and sequence for each issue item
+    // Check type, severity and sequence for each issue item
     let mut in_item = false;
     let mut item_title = String::new();
+    let mut has_type = false;
     let mut has_severity = false;
     let mut expected_issue_seq = 1u32;
 
     for line in content.lines() {
         if line.starts_with("- [ ]") || line.starts_with("- [x]") {
-            // previous item missing severity
+            // previous item missing required fields
+            if in_item && !has_type {
+                errors.push(ValidationError {
+                    file: filename.to_string(),
+                    kind: ErrorKind::MissingRequiredField,
+                    message: format!("issue item '{}' missing type field", item_title),
+                    fixable: true,
+                });
+            }
             if in_item && !has_severity {
                 errors.push(ValidationError {
                     file: filename.to_string(),
@@ -436,12 +443,35 @@ fn validate_issue_content(filename: &str, content: &str, spec: &IssueSpec) -> Ve
             }
             in_item = true;
             item_title = line[5..].trim().to_string();
+            has_type = false;
             has_severity = false;
             // Validate issue sequence: ISSUE-I + digits
             if let Some(e) = validate_issue_item_seq(&item_title, expected_issue_seq, filename) {
                 errors.push(e);
             }
             expected_issue_seq += 1;
+        } else if in_item
+            && (line.trim().starts_with("- type:") || line.trim().starts_with("- type："))
+        {
+            has_type = true;
+            let val = line
+                .trim()
+                .splitn(2, |c| c == ':' || c == '：')
+                .nth(1)
+                .unwrap_or("")
+                .trim();
+            if !spec.valid_types.iter().any(|s| s == val) {
+                errors.push(ValidationError {
+                    file: filename.to_string(),
+                    kind: ErrorKind::InvalidFieldValue,
+                    message: format!(
+                        "type '{}' is invalid, valid values: {}",
+                        val,
+                        spec.valid_types.join("/")
+                    ),
+                    fixable: false,
+                });
+            }
         } else if in_item && line.contains("severity:") {
             has_severity = true;
             let val = line.split("severity:").nth(1).unwrap_or("").trim();
@@ -460,6 +490,14 @@ fn validate_issue_content(filename: &str, content: &str, spec: &IssueSpec) -> Ve
         }
     }
     // last item
+    if in_item && !has_type {
+        errors.push(ValidationError {
+            file: filename.to_string(),
+            kind: ErrorKind::MissingRequiredField,
+            message: format!("issue item '{}' missing type field", item_title),
+            fixable: true,
+        });
+    }
     if in_item && !has_severity {
         errors.push(ValidationError {
             file: filename.to_string(),
@@ -1280,11 +1318,11 @@ mod tests {
     #[test]
     fn test_unclosed_frontmatter_reported_as_invalid() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("issue_test_2026-01-01_1.md");
+        let path = dir.path().join("issue_2026-01-01_1.md");
         // Opening delimiter present, but no closing `---` anywhere.
         fs::write(
             &path,
-            "---\nsource: test\nnums: 1\nthis never closes\n- [ ] ISSUE-I001: x\n",
+            "---\nnums: 1\nthis never closes\n- [ ] ISSUE-I001: x\n",
         )
         .unwrap();
 
@@ -1303,10 +1341,10 @@ mod tests {
     #[test]
     fn test_well_formed_frontmatter_not_invalid() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("issue_test_2026-01-01_2.md");
+        let path = dir.path().join("issue_2026-01-01_2.md");
         fs::write(
             &path,
-            "---\nsource: test\nnums: 1\n---\n\n- [ ] ISSUE-I002: y\n",
+            "---\nnums: 1\n---\n\n- [ ] ISSUE-I002: y\n",
         )
         .unwrap();
 

@@ -27,8 +27,8 @@ fn isolated_test_project() -> tempfile::TempDir {
     )
     .unwrap();
     fs::write(
-        doc_root.join("issue/issue_test_2026-10-17_1.md"),
-        "---\nsource: test\nnums: 1\n---\n\n- [ ] ISSUE-I001: Issue item\n  - severity: P1\n  - location: src/main.rs:1\n  - description: Issue description\n  - reproduce: Reproduce steps\n  - files_modify: [src/a.rs]\n  - fix:\n",
+        doc_root.join("issue/issue_2026-10-17_1.md"),
+        "---\nnums: 1\n---\n\n- [ ] ISSUE-I001: Issue item\n  - type: test\n  - severity: P1\n  - location: src/main.rs:1\n  - description: Issue description\n  - reproduce: Reproduce steps\n  - files_modify: [src/a.rs]\n  - fix:\n",
     )
     .unwrap();
 

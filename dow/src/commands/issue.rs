@@ -1,15 +1,12 @@
 // FrameworkTree
 // issue.rs
-// ├── struct IssueListOutput
-// ├── struct IssueEntry
-// ├── struct IssueItem
+// ├── struct IssueListItem
 // ├── struct IssueFilesOutput
 // ├── struct IssueShowOutput
 // ├── struct IssueReopenPreview
 // ├── struct IssueFilesInput
 // ├── struct IssueCreateCandidate
 // ├── struct IssueCreateRecord
-// ├── struct IssueCreateGroup
 // ├── run()
 // ├── create()
 // ├── resolve_issue_create_input()
@@ -43,7 +40,7 @@
 // ├── update_issue_frontmatter_nums()
 // ├── generate_irm_token()
 // ├── list()
-// ├── show()
+// ├── show_value()
 // ├── close_multi()
 // ├── close()
 // ├── reopen()
@@ -53,7 +50,7 @@
 // ├── next_issue_id()
 // ├── next_file_seq()
 // ├── generate_iro_token()
-// └── parse_open_items()
+// └── parse_issue_items()
 
 // dow/src/commands/
 // ├── issue.rs  -- dow issue (issue resource management)
@@ -64,7 +61,7 @@
 //    ├── close()           -- close issue by ID
 //    ├── reopen()          -- reopen closed issue (with token confirmation)
 //    ├── schema()          -- output issue field JSON schema
-//    ├── parse_open_items()
+//    ├── parse_issue_items()
 //    ├── find_issue_by_id()
 //    ├── next_issue_id()
 //    ├── next_file_seq()
@@ -93,21 +90,17 @@ use std::io::Read as IoRead;
 use std::path::PathBuf;
 
 #[derive(Serialize)]
-struct IssueListOutput {
-    open: Vec<IssueEntry>,
-    total: u32,
-}
-
-#[derive(Serialize)]
-struct IssueEntry {
-    file: String,
-    items: Vec<IssueItem>,
-}
-
-#[derive(Serialize)]
-struct IssueItem {
+struct IssueListItem {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     title: String,
+    #[serde(rename = "type", skip_serializing_if = "String::is_empty")]
+    issue_type: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     severity: String,
+    #[serde(skip)]
+    closed: bool,
 }
 
 #[derive(Serialize)]
@@ -120,6 +113,8 @@ struct IssueFilesOutput {
 struct IssueShowOutput {
     id: String,
     title: String,
+    #[serde(rename = "type")]
+    issue_type: String,
     severity: String,
     location: String,
     description: String,
@@ -150,7 +145,7 @@ struct IssueCreateCandidate {
     severity: Option<String>,
     location: Option<String>,
     desc: Option<String>,
-    source: Option<String>,
+    issue_type: Option<String>,
     reproduce: Option<String>,
     fix: Option<String>,
     files: Option<IssueFilesInput>,
@@ -161,15 +156,10 @@ pub(crate) struct IssueCreateRecord {
     pub(crate) severity: String,
     pub(crate) location: String,
     pub(crate) desc: String,
-    pub(crate) source: String,
+    pub(crate) issue_type: String,
     pub(crate) reproduce: String,
     pub(crate) files_modify: Vec<String>,
     pub(crate) files_create: Vec<String>,
-}
-
-struct IssueCreateGroup {
-    source: String,
-    entries: Vec<(String, IssueCreateRecord)>,
 }
 
 pub fn run(command: IssueCommands, human: bool) -> Result<i32, DowError> {
@@ -208,7 +198,7 @@ fn create(args: IssueCreateArgs, _human: bool) -> Result<i32, DowError> {
     let records = resolve_issue_create_input(args)?;
     if records.is_empty() {
         return Err(DowError::new(
-            "no issue input provided; use CLI options (--title, --severity, --location, --desc, --reproduce, --source, --file) or pipe an issue JSON object/array to stdin",
+            "no issue input provided; use CLI options (--title, --severity, --location, --desc, --reproduce, --type, --file) or pipe an issue JSON object/array to stdin",
             2,
         ));
     }
@@ -261,7 +251,7 @@ fn has_any_issue_create_flag(args: &IssueCreateArgs) -> bool {
         || args.location.is_some()
         || args.desc.is_some()
         || args.reproduce.is_some()
-        || args.source.is_some()
+        || args.issue_type.is_some()
         || args.file.is_some()
 }
 
@@ -274,7 +264,7 @@ fn issue_create_from_cli(
         severity: required_issue_cli_value(args.severity, "--severity", "severity", errors),
         location: required_issue_cli_value(args.location, "--location", "location", errors),
         desc: required_issue_cli_value(args.desc, "--desc", "desc", errors),
-        source: required_issue_cli_value(args.source, "--source", "source", errors),
+        issue_type: required_issue_cli_value(args.issue_type, "--type", "type", errors),
         reproduce: required_issue_cli_value(args.reproduce, "--reproduce", "reproduce", errors),
         fix: None,
         files: match args.file {
@@ -354,7 +344,7 @@ fn issue_create_from_json(
             "location",
             "desc",
             "reproduce",
-            "source",
+            "type",
             "fix",
             "files",
         ],
@@ -377,7 +367,7 @@ fn issue_create_from_json(
         severity: required_string(object, "severity", path, errors),
         location: required_string(object, "location", path, errors),
         desc: required_string(object, "desc", path, errors),
-        source: required_string(object, "source", path, errors),
+        issue_type: required_string(object, "type", path, errors),
         reproduce: required_string(object, "reproduce", path, errors),
         fix: optional_string(object, "fix", path, errors),
         files,
@@ -408,13 +398,13 @@ fn validate_issue_create_candidate(
             ));
         }
     }
-    if let Some(source) = input.source.as_deref() {
+    if let Some(issue_type) = input.issue_type.as_deref() {
         let valid = ["test", "other", "audit"];
-        if !valid.contains(&source) {
+        if !valid.contains(&issue_type) {
             errors.push(format!(
-                "{}: Invalid source '{}'; allowed: {}",
-                field_path(path, "source"),
-                source,
+                "{}: Invalid type '{}'; allowed: {}",
+                field_path(path, "type"),
+                issue_type,
                 valid.join("/")
             ));
         }
@@ -435,7 +425,7 @@ fn validate_issue_create_candidate(
         severity: input.severity?,
         location: input.location?,
         desc: input.desc?,
-        source: input.source?,
+        issue_type: input.issue_type?,
         reproduce: input.reproduce?,
         files_modify: files.as_ref()?.modify.clone().unwrap_or_default(),
         files_create: files.as_ref()?.create.clone().unwrap_or_default(),
@@ -564,8 +554,15 @@ fn render_issue_entry(id: &str, issue: &IssueCreateRecord) -> String {
     }
 
     format!(
-        "- [ ] {}：{}\n  - severity: {}\n  - location：{}\n{}\n{}\n  - fix：\n{}",
-        id, issue.title, issue.severity, issue.location, desc_formatted, reproduce_formatted, files
+        "- [ ] {}：{}\n  - type: {}\n  - severity: {}\n  - location：{}\n{}\n{}\n  - fix：\n{}",
+        id,
+        issue.title,
+        issue.issue_type,
+        issue.severity,
+        issue.location,
+        desc_formatted,
+        reproduce_formatted,
+        files
     )
 }
 
@@ -583,40 +580,19 @@ pub(crate) fn create_issue_batch(records: Vec<IssueCreateRecord>) -> Result<Vec<
 
     let today = Local::now().format("%Y-%m-%d").to_string();
     let mut next_id = next_issue_id(&issue_dir);
-    let mut groups: Vec<IssueCreateGroup> = Vec::new();
     let mut ids = Vec::new();
+    let mut content = format!("---\nnums: {}\n---\n\n", records.len());
 
     for item in records {
         let id = format!("ISSUE-I{:03}", next_id);
         next_id += 1;
         ids.push(id.clone());
-
-        if let Some(group) = groups.iter_mut().find(|group| group.source == item.source) {
-            group.entries.push((id, item));
-        } else {
-            groups.push(IssueCreateGroup {
-                source: item.source.clone(),
-                entries: vec![(id, item)],
-            });
-        }
+        content.push_str(&render_issue_entry(&id, &item));
     }
 
-    let mut files = Vec::new();
-    for group in groups {
-        let seq = next_file_seq(&issue_dir, &group.source, &today);
-        let filename = format!("issue_{}_{}_{}.md", group.source, today, seq);
-        let mut content = format!(
-            "---\nsource: {}\nnums: {}\n---\n\n",
-            group.source,
-            group.entries.len()
-        );
-        for (id, item) in group.entries {
-            content.push_str(&render_issue_entry(&id, &item));
-        }
-        files.push((filename, content));
-    }
-
-    write_issue_batch(&issue_dir, &files)?;
+    let seq = next_file_seq(&issue_dir, &today);
+    let filename = format!("issue_{}_{}.md", today, seq);
+    write_issue_batch(&issue_dir, &[(filename, content)])?;
     Ok(ids)
 }
 
@@ -758,6 +734,7 @@ fn update(args: IssueUpdateArgs) -> Result<i32, DowError> {
         &content,
         &parsed.id,
         &new_title,
+        &parsed.issue_type,
         &new_severity,
         &new_location,
         &new_desc,
@@ -917,6 +894,7 @@ fn replace_issue_entry_in_content(
     content: &str,
     target_id: &str,
     title: &str,
+    issue_type: &str,
     severity: &str,
     location: &str,
     desc: &str,
@@ -939,6 +917,7 @@ fn replace_issue_entry_in_content(
                 "- [ ]"
             };
             result.push(format!("{} {}：{}", checkbox, target_id, title));
+            result.push(format!("  - type: {}", issue_type));
             result.push(format!("  - severity: {}", severity));
             result.push(format!("  - location：{}", location));
             result.push(format_multiline_field(desc, "  - description："));
@@ -1223,7 +1202,7 @@ fn list(args: IssueListArgs, human: bool) -> Result<i32, DowError> {
         return Err(DowError::new(msg, 1));
     }
 
-    let mut entries = Vec::new();
+    let mut items: Vec<IssueListItem> = Vec::new();
 
     if issue_dir.is_dir() {
         if let Ok(files) = fs::read_dir(&issue_dir) {
@@ -1242,43 +1221,56 @@ fn list(args: IssueListArgs, human: bool) -> Result<i32, DowError> {
             file_list.sort_by_key(|e| e.file_name());
 
             for entry in file_list {
-                let name = entry.file_name().to_string_lossy().to_string();
                 if let Ok(content) = fs::read_to_string(entry.path()) {
-                    let items = parse_open_items(&content);
-                    if !items.is_empty() || args.all {
-                        entries.push(IssueEntry { file: name, items });
+                    for item in parse_issue_items(&content) {
+                        if args.all || !item.closed {
+                            items.push(item);
+                        }
                     }
                 }
             }
         }
     }
 
-    let total = entries.iter().map(|e| e.items.len() as u32).sum();
-    let result = IssueListOutput {
-        open: entries,
-        total,
-    };
+    items.sort_by(|a, b| a.id.cmp(&b.id));
 
     if human {
-        if result.total == 0 {
-            println!("[dev-flow] No open issues");
+        if items.is_empty() {
+            if args.all {
+                println!("[dev-flow] No issues found");
+            } else {
+                println!("[dev-flow] No open issues");
+            }
         } else {
-            println!("[dev-flow] Open issues: {}", result.total);
-            println!("━━━━━━━━━━━━━━━━━━━━━━");
-            for entry in &result.open {
-                println!("{}:", entry.file);
-                for item in &entry.items {
-                    let sev = if item.severity.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" [{}]", item.severity)
-                    };
-                    println!("  - {}{}", item.title, sev);
+            if args.all {
+                println!("[dev-flow] Issues: {}", items.len());
+            } else {
+                println!("[dev-flow] Open issues: {}", items.len());
+            }
+            println!("{}", "━".repeat(40));
+            for item in &items {
+                let marker = if item.closed { "x" } else { " " };
+                let mut line = format!("[{}] ", marker);
+                if !item.id.is_empty() {
+                    line.push_str(&item.id);
+                    if !item.title.is_empty() {
+                        line.push_str(": ");
+                        line.push_str(&item.title);
+                    }
+                } else {
+                    line.push_str(&item.title);
                 }
+                if !item.severity.is_empty() {
+                    line.push_str(&format!(" [{}]", item.severity));
+                }
+                if !item.issue_type.is_empty() {
+                    line.push_str(&format!("({})", item.issue_type));
+                }
+                println!("{}", line);
             }
         }
     } else {
-        output::print_json(&result);
+        output::print_json(&items);
     }
 
     Ok(0)
@@ -1304,6 +1296,7 @@ pub(crate) fn show_value(id: &str, include_files: bool) -> Result<Value, DowErro
     let result = IssueShowOutput {
         id: parsed.id.clone(),
         title: parsed.title.clone(),
+        issue_type: parsed.issue_type.clone(),
         severity: parsed.severity.clone(),
         location: parsed.location.clone(),
         description: parsed.description.clone(),
@@ -1564,10 +1557,10 @@ fn schema(_human: bool) -> Result<i32, DowError> {
                 "description": "Resolution recorded after fixing the issue and before 'dow issue close'"
             },
             {
-                "name": "source",
+                "name": "type",
                 "required": true,
                 "type": "enum",
-                "description": "Issue source",
+                "description": "Issue type",
                 "valid_values": ["test", "other", "audit"]
             },
             {
@@ -1582,7 +1575,7 @@ fn schema(_human: bool) -> Result<i32, DowError> {
                 }
             }
         ],
-        "file_format": "issue_<source>_<YYYY-MM-DD>_<seq>.md",
+        "file_format": "issue_<YYYY-MM-DD>_<seq>.md",
         "id_format": "ISSUE-I### (3-digit zero-padded sequence)"
     });
 
@@ -1596,6 +1589,7 @@ fn schema(_human: bool) -> Result<i32, DowError> {
 struct ParsedIssueItem {
     id: String,
     title: String,
+    issue_type: String,
     severity: String,
     location: String,
     description: String,
@@ -1635,6 +1629,7 @@ fn find_issue_by_id(
 
         // Search for the matching ID line
         let mut found_line: Option<String> = None;
+        let mut issue_type = String::new();
         let mut severity = String::new();
         let mut location = String::new();
         let mut description = String::new();
@@ -1656,7 +1651,15 @@ fn find_issue_by_id(
                 break;
             } else if in_target {
                 let trimmed = line.trim();
-                if trimmed.starts_with("- severity:") {
+                if trimmed.starts_with("- type:") || trimmed.starts_with("- type：") {
+                    issue_type = trimmed
+                        .splitn(2, |c| c == '：' || c == ':')
+                        .nth(1)
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    last_field = "";
+                } else if trimmed.starts_with("- severity:") {
                     severity = trimmed
                         .split("severity:")
                         .nth(1)
@@ -1748,6 +1751,7 @@ fn find_issue_by_id(
                 ParsedIssueItem {
                     id: normalized_id,
                     title,
+                    issue_type,
                     severity,
                     location,
                     description,
@@ -1795,11 +1799,11 @@ fn next_issue_id(issue_dir: &PathBuf) -> u32 {
     max_id + 1
 }
 
-/// Get next file sequence number for a given source + date combination
-fn next_file_seq(issue_dir: &PathBuf, source: &str, date: &str) -> u32 {
+/// Get next file sequence number for a given date
+fn next_file_seq(issue_dir: &PathBuf, date: &str) -> u32 {
     let mut max_seq: u32 = 0;
-    let prefix = format!("issue_{}_{}_", source, date);
-    let closed_prefix = format!("closed_issue_{}_{}_", source, date);
+    let prefix = format!("issue_{}_", date);
+    let closed_prefix = format!("closed_issue_{}_", date);
 
     if let Ok(entries) = fs::read_dir(issue_dir) {
         for entry in entries.flatten() {
@@ -1838,41 +1842,66 @@ fn generate_iro_token(id: &str) -> String {
     format!("IRO-{:06x}", hash & 0xFFFFFF)
 }
 
-fn parse_open_items(content: &str) -> Vec<IssueItem> {
+/// Parse every issue entry (`- [ ]` / `- [x]`) in a file into list items.
+fn parse_issue_items(content: &str) -> Vec<IssueListItem> {
     let mut items = Vec::new();
-    let mut current_title = String::new();
-    let mut in_open = false;
+    let mut current: Option<IssueListItem> = None;
 
     for line in content.lines() {
-        if line.starts_with("- [ ]") {
-            in_open = true;
-            current_title = line[5..].trim().to_string();
-        } else if line.starts_with("- [x]") {
-            in_open = false;
-            current_title.clear();
-        } else if in_open {
-            if line.contains("severity:") {
-                let sev = line
-                    .split("severity:")
-                    .nth(1)
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
-                items.push(IssueItem {
-                    title: current_title.clone(),
-                    severity: sev,
-                });
-                in_open = false;
-                current_title.clear();
+        let (closed, rest) = if let Some(rest) = line.strip_prefix("- [ ]") {
+            (false, rest)
+        } else if let Some(rest) = line.strip_prefix("- [x]") {
+            (true, rest)
+        } else {
+            if let Some(item) = current.as_mut() {
+                let trimmed = line.trim();
+                if item.severity.is_empty()
+                    && (trimmed.starts_with("- severity:") || trimmed.starts_with("- severity："))
+                {
+                    item.severity = trimmed
+                        .splitn(2, |c| c == ':' || c == '：')
+                        .nth(1)
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                } else if item.issue_type.is_empty()
+                    && (trimmed.starts_with("- type:") || trimmed.starts_with("- type："))
+                {
+                    item.issue_type = trimmed
+                        .splitn(2, |c| c == ':' || c == '：')
+                        .nth(1)
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                }
             }
+            continue;
+        };
+
+        if let Some(item) = current.take() {
+            items.push(item);
         }
+
+        let rest = rest.trim();
+        let (id, title) = match rest.find(|c| c == ':' || c == '：') {
+            Some(pos) => (
+                rest[..pos].trim().to_string(),
+                rest[pos..].trim_start_matches(|c| c == ':' || c == '：').trim().to_string(),
+            ),
+            None => (String::new(), rest.to_string()),
+        };
+
+        current = Some(IssueListItem {
+            id,
+            title,
+            issue_type: String::new(),
+            severity: String::new(),
+            closed,
+        });
     }
 
-    if in_open && !current_title.is_empty() {
-        items.push(IssueItem {
-            title: current_title,
-            severity: String::new(),
-        });
+    if let Some(item) = current.take() {
+        items.push(item);
     }
 
     items

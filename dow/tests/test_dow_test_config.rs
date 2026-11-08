@@ -159,11 +159,11 @@ fn test_failed_ci_creates_existing_issue_shape() {
             entry
                 .file_name()
                 .to_string_lossy()
-                .starts_with("issue_test_")
+                .starts_with("issue_")
         })
         .unwrap();
     let issue = fs::read_to_string(issue_file.path()).unwrap();
     assert!(issue.contains("Test fail:raw failure"));
     assert!(issue.contains("raw failure"));
-    assert!(issue.contains("source: test"));
+    assert!(issue.contains("type: test"));
 }

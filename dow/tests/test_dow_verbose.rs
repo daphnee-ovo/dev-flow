@@ -213,7 +213,7 @@ fn verbose_claim_shows_issue_details_and_remaining_time() {
         .join("issue");
     fs::write(
         issue_dir.join("issue_verbose_2026-10-17_1.md"),
-        "---\nsource: test\nnums: 1\n---\n\n- [ ] ISSUE-I001: Verbose issue\n  - severity: P1\n  - location: src/main.rs:1\n  - description: claim output details\n  - reproduce: run dow claim\n  - files_modify: [src/main.rs]\n  - fix:\n",
+        "---\nnums: 1\n---\n\n- [ ] ISSUE-I001: Verbose issue\n  - type: test\n  - severity: P1\n  - location: src/main.rs:1\n  - description: claim output details\n  - reproduce: run dow claim\n  - files_modify: [src/main.rs]\n  - fix:\n",
     )
     .unwrap();
 

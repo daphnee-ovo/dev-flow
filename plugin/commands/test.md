@@ -53,7 +53,7 @@ not silently executed as Shell.
 
 - `PASS` exits 0.
 - `TEST_FAILED` exits 1, returns the original test output, and creates a P1
-  ISSUE with `source: test`.
+  ISSUE with `type: test`.
 - `PRECONDITION_FAILED` exits 2, returns the prerequisite error, and does not
   create an ISSUE.
 

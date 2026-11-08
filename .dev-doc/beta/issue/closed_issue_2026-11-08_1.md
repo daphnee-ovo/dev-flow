@@ -1,9 +1,9 @@
 ---
-source: test
 nums: 1
 ---
 
-- [ ] ISSUE-I002：Test TASK-T023 fail:running 34 tests
+- [x] ISSUE-I002：Test TASK-T023 fail:running 34 tests
+  - type: test
   - severity: P1
   - location：dow/tests/test_dow_issue.rs
   - description：running 34 tests
@@ -131,5 +131,6 @@ nums: 1
     error: test failed, to rerun pass `--test test_dow_issue`
   - reproduce：cargo test --manifest-path '/Users/xinyue/ballad/dev-flow/dow/Cargo.toml' --test 'test_dow_issue'
     project_root: /Users/xinyue/ballad/dev-flow
-  - fix：
+  - fix：Aligned test_issue_show/test_issue_show_closed with dow show field selection (-v / --fields); all tests pass; issue spawned by an earlier TASK-T023 verification run
   - files_modify: [dow/tests/test_dow_issue.rs]
+  - files_create: []

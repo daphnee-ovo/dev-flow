@@ -19,7 +19,7 @@ ISSUE files. Test-failure ISSUE creation belongs to dow test.
 
 - PASS: no ISSUE is created.
 - TEST_FAILED: preserve and report the original command output; dow test creates
-  the ISSUE with source test.
+  the ISSUE with type test.
 - PRECONDITION_FAILED: report the missing configuration, tool or runner; no
   ISSUE is created.
 

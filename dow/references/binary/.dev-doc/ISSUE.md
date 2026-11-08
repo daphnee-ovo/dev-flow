@@ -2,9 +2,9 @@
 
 ## 路径
 
-`dev-doc/<branch>/issue/issue_<source>_<YYYY-MM-DD>_<seq>.md`
+`dev-doc/<branch>/issue/issue_<YYYY-MM-DD>_<seq>.md`
 
-关闭标记：hook 自动重命名为 `closed_issue_<source>_<YYYY-MM-DD>_<seq>.md`
+关闭标记：hook 自动重命名为 `closed_issue_<YYYY-MM-DD>_<seq>.md`
 
 ## Public Input
 
@@ -18,11 +18,11 @@ intentionally keeps its existing `files_modify`/`files_create` field names.
 
 ```markdown
 ---
-source: test | other | audit
 nums: <issue 总数>
 ---
 
 - [ ] ISSUE-I001：<标题>
+  - type: test | other | audit
   - severity: P0
   - location：<文件路径:行号>
   - description：<具体描述>
@@ -31,6 +31,7 @@ nums: <issue 总数>
   - files_create: [<创建文件，可选>]
   - fix：<关闭时填写修复说明>
 - [x] ISSUE-I002：<标题>
+  - type: other
   - severity: P1
   - location：<文件路径:行号>
   - description：<描述>
@@ -41,7 +42,7 @@ nums: <issue 总数>
 
 | 字段 | 值 | 说明 |
 |------|-----|------|
-| source | `test` / `other` / `audit` | 发现来源；Task 关闭测试也使用 `test` |
+| type | `test` / `other` / `audit` | **必填**。每个 issue 的发现类型；`test` 表示 `dow test` 发现，`other` 表示手动创建，`audit` 表示审计发现 |
 | nums | 数字 | 该文件中 issue 总数 |
 | severity | `P0` / `P1` / `P2` | **必填**。P0=阻塞、P1=严重、P2=轻微 |
 | location | 文件路径:行号 | 问题所在位置 |
@@ -69,6 +70,5 @@ dow hooks context 按优先级分层：P0 全关闭才展示 P1 标题。
 
 ## 命名规则
 
-- `source`：`test`（dow test 发现）/ `other`（手动创建）/ `audit`（审计发现）
-- `seq`：当天该来源的序号，从 1 开始
+- `seq`：当天的序号，从 1 开始（`type` 属于每个 issue，不参与文件名）
 - 创建新 issue：`dow issue create`（自动计算序号；格式可用 `dow issue schema` 查询）

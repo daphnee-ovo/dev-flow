@@ -49,7 +49,7 @@ fn test_issue_create_with_flags() {
             "crashes on empty input",
             "--reproduce",
             "run with empty string",
-            "--source",
+            "--type",
             "test",
             "--file",
             r#"{"modify":["src/parser.rs"]}"#,
@@ -71,7 +71,7 @@ fn test_issue_create_with_flags() {
     let files: Vec<_> = fs::read_dir(&issue_dir)
         .unwrap()
         .flatten()
-        .filter(|e| e.file_name().to_string_lossy().starts_with("issue_test_"))
+        .filter(|e| e.file_name().to_string_lossy().starts_with("issue_"))
         .collect();
     assert_eq!(files.len(), 1, "Expected one issue file created");
 
@@ -89,7 +89,7 @@ fn test_issue_create_with_stdin_json() {
     let dir = tempfile::tempdir().unwrap();
     let _doc = setup_env(dir.path());
 
-    let json_input = r#"{"title":"memory leak","severity":"P1","location":"src/alloc.rs:10","desc":"grows unbounded","reproduce":"allocate in loop","source":"test","files":{"modify":["src/alloc.rs"]}}"#;
+    let json_input = r#"{"title":"memory leak","severity":"P1","location":"src/alloc.rs:10","desc":"grows unbounded","reproduce":"allocate in loop","type":"test","files":{"modify":["src/alloc.rs"]}}"#;
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_dow"))
         .args(["issue", "create"])
@@ -136,7 +136,7 @@ fn test_issue_create_with_optional_files() {
             "needs a scoped fix",
             "--reproduce",
             "run the test",
-            "--source",
+            "--type",
             "test",
             "--file",
             r#"{"modify":["src/main.rs","src/lib.rs"],"create":["src/new.rs"]}"#,
@@ -157,7 +157,7 @@ fn test_issue_create_with_optional_files() {
             entry
                 .file_name()
                 .to_string_lossy()
-                .starts_with("issue_test_")
+                .starts_with("issue_")
         })
         .unwrap();
     let content = fs::read_to_string(issue_file.path()).unwrap();
@@ -166,13 +166,13 @@ fn test_issue_create_with_optional_files() {
 }
 
 #[test]
-fn test_issue_create_batch_json_groups_by_source() {
+fn test_issue_create_batch_json_single_file() {
     let dir = tempfile::tempdir().unwrap();
     let doc = setup_env(dir.path());
     let json_input = r#"[
-        {"title":"test one","severity":"P1","location":"a.rs:1","desc":"d1","reproduce":"r1","source":"test","files":{"modify":["a.rs"]}},
-        {"title":"other one","severity":"P2","location":"b.rs:2","desc":"d2","reproduce":"r2","source":"other","files":{"modify":["b.rs"]}},
-        {"title":"test two","severity":"P0","location":"c.rs:3","desc":"d3","reproduce":"r3","source":"test","files":{"create":["c.rs"]}}
+        {"title":"test one","severity":"P1","location":"a.rs:1","desc":"d1","reproduce":"r1","type":"test","files":{"modify":["a.rs"]}},
+        {"title":"other one","severity":"P2","location":"b.rs:2","desc":"d2","reproduce":"r2","type":"other","files":{"modify":["b.rs"]}},
+        {"title":"test two","severity":"P0","location":"c.rs:3","desc":"d3","reproduce":"r3","type":"test","files":{"create":["c.rs"]}}
     ]"#;
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_dow"))
@@ -206,35 +206,16 @@ fn test_issue_create_batch_json_groups_by_source() {
     );
 
     let issue_files: Vec<_> = fs::read_dir(doc.join("issue")).unwrap().flatten().collect();
-    assert_eq!(issue_files.len(), 2);
-    let test_file = issue_files
-        .iter()
-        .find(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with("issue_test_")
-        })
-        .unwrap();
-    let test_content = fs::read_to_string(test_file.path()).unwrap();
-    assert!(test_content.contains("nums: 2"));
-    assert!(test_content.contains("ISSUE-I001"));
-    assert!(test_content.contains("ISSUE-I003"));
-    assert!(test_content.contains("files_modify: [a.rs]"));
-    assert!(test_content.contains("files_create: [c.rs]"));
-
-    let other_file = issue_files
-        .iter()
-        .find(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with("issue_other_")
-        })
-        .unwrap();
-    let other_content = fs::read_to_string(other_file.path()).unwrap();
-    assert!(other_content.contains("nums: 1"));
-    assert!(other_content.contains("ISSUE-I002"));
+    assert_eq!(issue_files.len(), 1, "a batch creates a single file");
+    let content = fs::read_to_string(issue_files[0].path()).unwrap();
+    assert!(content.contains("nums: 3"));
+    assert!(content.contains("ISSUE-I001"));
+    assert!(content.contains("ISSUE-I002"));
+    assert!(content.contains("ISSUE-I003"));
+    assert!(content.contains("- type: test"));
+    assert!(content.contains("- type: other"));
+    assert!(content.contains("files_modify: [a.rs]"));
+    assert!(content.contains("files_create: [c.rs]"));
 }
 
 #[test]
@@ -242,8 +223,8 @@ fn test_issue_create_batch_validation_is_atomic() {
     let dir = tempfile::tempdir().unwrap();
     let doc = setup_env(dir.path());
     let json_input = r#"[
-        {"title":"valid","severity":"P1","location":"a.rs:1","desc":"d","reproduce":"r","source":"test","files":{"modify":["a.rs"]}},
-        {"title":"invalid","severity":"CRITICAL","location":"b.rs:1","desc":"d","reproduce":"r","source":"test","files":{"modify":["b.rs"]}}
+        {"title":"valid","severity":"P1","location":"a.rs:1","desc":"d","reproduce":"r","type":"test","files":{"modify":["a.rs"]}},
+        {"title":"invalid","severity":"CRITICAL","location":"b.rs:1","desc":"d","reproduce":"r","type":"test","files":{"modify":["b.rs"]}}
     ]"#;
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_dow"))
@@ -292,7 +273,7 @@ fn test_issue_create_rejects_unscoped_files() {
             "d",
             "--reproduce",
             "r",
-            "--source",
+            "--type",
             "other",
             "--file",
             r#"{"create":[]}"#,
@@ -310,7 +291,7 @@ fn test_issue_create_rejects_unscoped_files() {
 fn test_issue_create_rejects_mixed_cli_and_stdin() {
     let dir = tempfile::tempdir().unwrap();
     let _doc = setup_env(dir.path());
-    let json_input = r#"{"title":"stdin issue","severity":"P1","location":"src/a.rs:1","desc":"d","reproduce":"r","source":"other","files":{"modify":["src/a.rs"]}}"#;
+    let json_input = r#"{"title":"stdin issue","severity":"P1","location":"src/a.rs:1","desc":"d","reproduce":"r","type":"other","files":{"modify":["src/a.rs"]}}"#;
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_dow"))
         .args(["issue", "create", "--title", "cli issue"])
@@ -337,10 +318,10 @@ fn test_issue_create_rejects_mixed_cli_and_stdin() {
 fn test_issue_update_nested_files_incremental() {
     let dir = tempfile::tempdir().unwrap();
     let doc = setup_env(dir.path());
-    let issue_path = doc.join("issue/issue_other_2026-06-25_1.md");
+    let issue_path = doc.join("issue/issue_2026-06-25_1.md");
     fs::write(
         &issue_path,
-        "---\nsource: other\nnums: 1\n---\n\n- [ ] ISSUE-I001：Update scope\n  - severity: P1\n  - location：src/old.rs:1\n  - description：d\n  - reproduce：r\n  - files_modify: [old.rs]\n  - fix：\n",
+        "---\nnums: 1\n---\n\n- [ ] ISSUE-I001：Update scope\n  - type: other\n  - severity: P1\n  - location：src/old.rs:1\n  - description：d\n  - reproduce：r\n  - files_modify: [old.rs]\n  - fix：\n",
     )
     .unwrap();
 
@@ -370,10 +351,10 @@ fn test_issue_update_nested_files_incremental() {
 fn test_issue_update_rejects_task_test_scope() {
     let dir = tempfile::tempdir().unwrap();
     let doc = setup_env(dir.path());
-    let issue_path = doc.join("issue/issue_other_2026-06-25_1.md");
+    let issue_path = doc.join("issue/issue_2026-06-25_1.md");
     fs::write(
         &issue_path,
-        "---\nsource: other\nnums: 1\n---\n\n- [ ] ISSUE-I001：Issue\n  - severity: P1\n  - location：src/a.rs:1\n  - description：d\n  - reproduce：r\n  - files_modify: [src/a.rs]\n  - fix：\n",
+        "---\nnums: 1\n---\n\n- [ ] ISSUE-I001：Issue\n  - type: other\n  - severity: P1\n  - location：src/a.rs:1\n  - description：d\n  - reproduce：r\n  - files_modify: [src/a.rs]\n  - fix：\n",
     )
     .unwrap();
 
@@ -400,7 +381,7 @@ fn test_issue_create_rejects_fix_in_json() {
 
     // stdin JSON carrying a `fix` field must be rejected transparently,
     // not silently dropped.
-    let json_input = r#"{"title":"x","severity":"P1","location":"src/a.rs:1","desc":"d","reproduce":"r","source":"test","files":{"modify":["src/a.rs"]},"fix":"already fixed"}"#;
+    let json_input = r#"{"title":"x","severity":"P1","location":"src/a.rs:1","desc":"d","reproduce":"r","type":"test","files":{"modify":["src/a.rs"]},"fix":"already fixed"}"#;
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_dow"))
         .args(["issue", "create"])
@@ -457,7 +438,7 @@ fn test_issue_create_invalid_severity() {
             "test desc",
             "--reproduce",
             "steps",
-            "--source",
+            "--type",
             "other",
             "--file",
             r#"{"modify":["a.rs"]}"#,
@@ -512,7 +493,7 @@ fn test_issue_create_reports_all_missing_cli_fields() {
         "--location",
         "--desc",
         "--reproduce",
-        "--source",
+        "--type",
         "--file",
     ] {
         assert!(
@@ -531,7 +512,7 @@ fn test_issue_create_json_reports_batch_errors_and_fix_lifecycle() {
     let doc = setup_env(dir.path());
     let json_input = r#"[
         {"title":"missing fields"},
-        {"title":"invalid","severity":"P9","location":"b.rs:2","desc":"d","reproduce":"r","source":"bad","fix":"resolved","files":{"modify":[]}}
+        {"title":"invalid","severity":"P9","location":"b.rs:2","desc":"d","reproduce":"r","type":"bad","fix":"resolved","files":{"modify":[]}}
     ]"#;
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_dow"))
@@ -555,7 +536,7 @@ fn test_issue_create_json_reports_batch_errors_and_fix_lifecycle() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("[0].severity"), "stderr: {}", stderr);
     assert!(stderr.contains("[1].severity"), "stderr: {}", stderr);
-    assert!(stderr.contains("[1].source"), "stderr: {}", stderr);
+    assert!(stderr.contains("[1].type"), "stderr: {}", stderr);
     assert!(stderr.contains("[1].fix"), "stderr: {}", stderr);
     assert!(stderr.contains("resolve the issue first"));
     assert!(stderr.contains("dow issue update"));
@@ -581,7 +562,7 @@ fn test_issue_update_and_close_explain_fix_lifecycle() {
             "description",
             "--reproduce",
             "reproduce",
-            "--source",
+            "--type",
             "other",
             "--file",
             r#"{"modify":["src/a.rs"]}"#,
@@ -613,7 +594,7 @@ fn test_issue_update_and_close_explain_fix_lifecycle() {
             entry
                 .file_name()
                 .to_string_lossy()
-                .starts_with("issue_other_")
+                .starts_with("issue_")
         })
         .unwrap();
     let original = fs::read_to_string(issue_file.path()).unwrap();
@@ -646,8 +627,8 @@ fn test_issue_create_auto_increments_id() {
 
     // Pre-populate an existing issue
     fs::write(
-        doc.join("issue/issue_other_2026-06-20_1.md"),
-        "---\nsource: other\nnums: 1\n---\n\n- [ ] ISSUE-I001：existing issue\n  - severity: P1\n  - location：a.rs:1\n  - description：test\n  - reproduce：\n  - fix：\n",
+        doc.join("issue/issue_2026-06-20_1.md"),
+        "---\nnums: 1\n---\n\n- [ ] ISSUE-I001：existing issue\n  - type: other\n  - severity: P1\n  - location：a.rs:1\n  - description：test\n  - reproduce：\n  - fix：\n",
     ).unwrap();
 
     let output = Command::new(env!("CARGO_BIN_EXE_dow"))
@@ -664,7 +645,7 @@ fn test_issue_create_auto_increments_id() {
             "another bug",
             "--reproduce",
             "steps here",
-            "--source",
+            "--type",
             "test",
             "--file",
             r#"{"modify":["b.rs"]}"#,
@@ -686,12 +667,23 @@ fn test_issue_create_auto_increments_id() {
         .flatten()
         .filter(|e| {
             let name = e.file_name().to_string_lossy().to_string();
-            name.starts_with("issue_test_")
+            name.starts_with("issue_")
         })
         .collect();
-    assert_eq!(files.len(), 1);
+    assert_eq!(files.len(), 2);
 
-    let content = fs::read_to_string(files[0].path()).unwrap();
+    let content = fs::read_to_string(
+        files
+            .iter()
+            .find(|entry| {
+                fs::read_to_string(entry.path())
+                    .map(|c| c.contains("ISSUE-I002"))
+                    .unwrap_or(false)
+            })
+            .expect("new issue file")
+            .path(),
+    )
+    .unwrap();
     assert!(
         content.contains("ISSUE-I002"),
         "should get ID 002, got: {}",
@@ -707,12 +699,12 @@ fn test_issue_show() {
     let doc = setup_env(dir.path());
 
     fs::write(
-        doc.join("issue/issue_test_2026-06-20_1.md"),
-        "---\nsource: test\nnums: 1\n---\n\n- [ ] ISSUE-I001：parser crash\n  - severity: P0\n  - location：src/parser.rs:42\n  - description：crashes on empty\n  - reproduce：run with empty file\n  - files_modify: [src/parser.rs]\n  - fix：\n",
+        doc.join("issue/issue_2026-06-20_1.md"),
+        "---\nnums: 1\n---\n\n- [ ] ISSUE-I001：parser crash\n  - type: test\n  - severity: P0\n  - location：src/parser.rs:42\n  - description：crashes on empty\n  - reproduce：run with empty file\n  - files_modify: [src/parser.rs]\n  - fix：\n",
     ).unwrap();
 
     let output = Command::new(env!("CARGO_BIN_EXE_dow"))
-        .args(["issue", "show", "ISSUE-I001"])
+        .args(["issue", "show", "ISSUE-I001", "-v"])
         .current_dir(dir.path())
         .output()
         .unwrap();
@@ -753,12 +745,12 @@ fn test_issue_show_closed() {
     let doc = setup_env(dir.path());
 
     fs::write(
-        doc.join("issue/closed_issue_test_2026-06-20_1.md"),
-        "---\nsource: test\nnums: 1\n---\n\n- [x] ISSUE-I001：fixed bug\n  - severity: P1\n  - location：a.rs:1\n  - description：was broken\n  - reproduce：\n  - fix：patched\n",
+        doc.join("issue/closed_issue_2026-06-20_1.md"),
+        "---\nnums: 1\n---\n\n- [x] ISSUE-I001：fixed bug\n  - type: test\n  - severity: P1\n  - location：a.rs:1\n  - description：was broken\n  - reproduce：\n  - fix：patched\n",
     ).unwrap();
 
     let output = Command::new(env!("CARGO_BIN_EXE_dow"))
-        .args(["issue", "show", "ISSUE-I001"])
+        .args(["issue", "show", "ISSUE-I001", "--fields", "status,fix"])
         .current_dir(dir.path())
         .output()
         .unwrap();
@@ -781,8 +773,8 @@ fn test_issue_close() {
     let doc = setup_env(dir.path());
 
     fs::write(
-        doc.join("issue/issue_test_2026-06-20_1.md"),
-        "---\nsource: test\nnums: 1\n---\n\n- [ ] ISSUE-I001：bug to fix\n  - severity: P0\n  - location：x.rs:1\n  - description：broken\n  - reproduce：\n  - fix：patched the null check\n",
+        doc.join("issue/issue_2026-06-20_1.md"),
+        "---\nnums: 1\n---\n\n- [ ] ISSUE-I001：bug to fix\n  - type: test\n  - severity: P0\n  - location：x.rs:1\n  - description：broken\n  - reproduce：\n  - fix：patched the null check\n",
     ).unwrap();
 
     let output = Command::new(env!("CARGO_BIN_EXE_dow"))
@@ -799,11 +791,11 @@ fn test_issue_close() {
     assert!(output.stdout.is_empty(), "should be silent on success");
 
     // File should be renamed to closed_
-    assert!(doc.join("issue/closed_issue_test_2026-06-20_1.md").exists());
-    assert!(!doc.join("issue/issue_test_2026-06-20_1.md").exists());
+    assert!(doc.join("issue/closed_issue_2026-06-20_1.md").exists());
+    assert!(!doc.join("issue/issue_2026-06-20_1.md").exists());
 
     // Content should have [x]
-    let content = fs::read_to_string(doc.join("issue/closed_issue_test_2026-06-20_1.md")).unwrap();
+    let content = fs::read_to_string(doc.join("issue/closed_issue_2026-06-20_1.md")).unwrap();
     assert!(content.contains("- [x]"));
     assert!(!content.contains("- [ ]"));
 }
@@ -814,8 +806,8 @@ fn test_issue_close_already_closed() {
     let doc = setup_env(dir.path());
 
     fs::write(
-        doc.join("issue/closed_issue_test_2026-06-20_1.md"),
-        "---\nsource: test\nnums: 1\n---\n\n- [x] ISSUE-I001：already done\n  - severity: P1\n  - location：a.rs:1\n  - description：done\n  - reproduce：\n  - fix：fixed\n",
+        doc.join("issue/closed_issue_2026-06-20_1.md"),
+        "---\nnums: 1\n---\n\n- [x] ISSUE-I001：already done\n  - type: test\n  - severity: P1\n  - location：a.rs:1\n  - description：done\n  - reproduce：\n  - fix：fixed\n",
     ).unwrap();
 
     let output = Command::new(env!("CARGO_BIN_EXE_dow"))
@@ -836,8 +828,8 @@ fn test_issue_close_multi_item_file_partial() {
 
     // File with 2 issues, close only one
     fs::write(
-        doc.join("issue/issue_test_2026-06-20_1.md"),
-        "---\nsource: test\nnums: 2\n---\n\n- [ ] ISSUE-I001：first bug\n  - severity: P1\n  - location：a.rs:1\n  - description：bug1\n  - reproduce：\n  - fix：fixed null pointer\n- [ ] ISSUE-I002：second bug\n  - severity: P2\n  - location：b.rs:2\n  - description：bug2\n  - reproduce：\n  - fix：\n",
+        doc.join("issue/issue_2026-06-20_1.md"),
+        "---\nnums: 2\n---\n\n- [ ] ISSUE-I001：first bug\n  - type: test\n  - severity: P1\n  - location：a.rs:1\n  - description：bug1\n  - reproduce：\n  - fix：fixed null pointer\n- [ ] ISSUE-I002：second bug\n  - type: test\n  - severity: P2\n  - location：b.rs:2\n  - description：bug2\n  - reproduce：\n  - fix：\n",
     ).unwrap();
 
     let output = Command::new(env!("CARGO_BIN_EXE_dow"))
@@ -853,10 +845,10 @@ fn test_issue_close_multi_item_file_partial() {
     );
 
     // File should NOT be renamed (still has open issues)
-    assert!(doc.join("issue/issue_test_2026-06-20_1.md").exists());
-    assert!(!doc.join("issue/closed_issue_test_2026-06-20_1.md").exists());
+    assert!(doc.join("issue/issue_2026-06-20_1.md").exists());
+    assert!(!doc.join("issue/closed_issue_2026-06-20_1.md").exists());
 
-    let content = fs::read_to_string(doc.join("issue/issue_test_2026-06-20_1.md")).unwrap();
+    let content = fs::read_to_string(doc.join("issue/issue_2026-06-20_1.md")).unwrap();
     assert!(
         content.contains("- [x] ISSUE-I001"),
         "I001 should be checked"
@@ -875,8 +867,8 @@ fn test_issue_reopen_preview() {
     let doc = setup_env(dir.path());
 
     fs::write(
-        doc.join("issue/closed_issue_test_2026-06-20_1.md"),
-        "---\nsource: test\nnums: 1\n---\n\n- [x] ISSUE-I001：closed bug\n  - severity: P1\n  - location：a.rs:1\n  - description：was broken\n  - reproduce：\n  - fix：fixed it\n",
+        doc.join("issue/closed_issue_2026-06-20_1.md"),
+        "---\nnums: 1\n---\n\n- [x] ISSUE-I001：closed bug\n  - type: test\n  - severity: P1\n  - location：a.rs:1\n  - description：was broken\n  - reproduce：\n  - fix：fixed it\n",
     ).unwrap();
 
     let output = Command::new(env!("CARGO_BIN_EXE_dow"))
@@ -902,8 +894,8 @@ fn test_issue_reopen_with_confirm() {
     let doc = setup_env(dir.path());
 
     fs::write(
-        doc.join("issue/closed_issue_test_2026-06-20_1.md"),
-        "---\nsource: test\nnums: 1\n---\n\n- [x] ISSUE-I001：closed bug\n  - severity: P1\n  - location：a.rs:1\n  - description：was broken\n  - reproduce：\n  - fix：fixed it\n",
+        doc.join("issue/closed_issue_2026-06-20_1.md"),
+        "---\nnums: 1\n---\n\n- [x] ISSUE-I001：closed bug\n  - type: test\n  - severity: P1\n  - location：a.rs:1\n  - description：was broken\n  - reproduce：\n  - fix：fixed it\n",
     ).unwrap();
 
     // First get the token
@@ -930,11 +922,11 @@ fn test_issue_reopen_with_confirm() {
     assert!(output.stdout.is_empty(), "should be silent on success");
 
     // File should be renamed back (no closed_ prefix)
-    assert!(doc.join("issue/issue_test_2026-06-20_1.md").exists());
-    assert!(!doc.join("issue/closed_issue_test_2026-06-20_1.md").exists());
+    assert!(doc.join("issue/issue_2026-06-20_1.md").exists());
+    assert!(!doc.join("issue/closed_issue_2026-06-20_1.md").exists());
 
     // Content should have [ ] again
-    let content = fs::read_to_string(doc.join("issue/issue_test_2026-06-20_1.md")).unwrap();
+    let content = fs::read_to_string(doc.join("issue/issue_2026-06-20_1.md")).unwrap();
     assert!(content.contains("- [ ]"));
     assert!(!content.contains("- [x]"));
 }
@@ -945,8 +937,8 @@ fn test_issue_reopen_wrong_token() {
     let doc = setup_env(dir.path());
 
     fs::write(
-        doc.join("issue/closed_issue_test_2026-06-20_1.md"),
-        "---\nsource: test\nnums: 1\n---\n\n- [x] ISSUE-I001：closed bug\n  - severity: P1\n  - location：a.rs:1\n  - description：was broken\n  - reproduce：\n  - fix：fixed it\n",
+        doc.join("issue/closed_issue_2026-06-20_1.md"),
+        "---\nnums: 1\n---\n\n- [x] ISSUE-I001：closed bug\n  - type: test\n  - severity: P1\n  - location：a.rs:1\n  - description：was broken\n  - reproduce：\n  - fix：fixed it\n",
     ).unwrap();
 
     let output = Command::new(env!("CARGO_BIN_EXE_dow"))
@@ -970,8 +962,8 @@ fn test_issue_reopen_not_closed() {
     let doc = setup_env(dir.path());
 
     fs::write(
-        doc.join("issue/issue_test_2026-06-20_1.md"),
-        "---\nsource: test\nnums: 1\n---\n\n- [ ] ISSUE-I001：open bug\n  - severity: P1\n  - location：a.rs:1\n  - description：still open\n  - reproduce：\n  - fix：\n",
+        doc.join("issue/issue_2026-06-20_1.md"),
+        "---\nnums: 1\n---\n\n- [ ] ISSUE-I001：open bug\n  - type: test\n  - severity: P1\n  - location：a.rs:1\n  - description：still open\n  - reproduce：\n  - fix：\n",
     ).unwrap();
 
     let output = Command::new(env!("CARGO_BIN_EXE_dow"))
@@ -1050,7 +1042,54 @@ fn test_issue_list_empty() {
         String::from_utf8_lossy(&output.stderr)
     );
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(json["total"], 0);
+    assert!(json.as_array().unwrap().is_empty());
+}
+
+#[test]
+fn test_doctor_migrates_legacy_issue_source_to_type() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_env(dir.path());
+
+    fs::write(
+        doc.join("issue/issue_other_2026-06-20_1.md"),
+        "---\nsource: other\nnums: 1\n---\n\n- [ ] ISSUE-I001：legacy\n  - severity: P1\n  - location：a.rs:1\n  - description：d\n  - reproduce：r\n  - fix：\n",
+    )
+    .unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_dow"))
+        .args(["doctor", "--fix", "--global"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let migrated = doc.join("issue/issue_2026-06-20_1.md");
+    assert!(migrated.exists(), "legacy filename should be renamed");
+    assert!(!doc.join("issue/issue_other_2026-06-20_1.md").exists());
+    let content = fs::read_to_string(&migrated).unwrap();
+    assert!(!content.contains("source:"), "content: {}", content);
+    assert!(
+        content.contains("- [ ] ISSUE-I001：legacy\n  - type: other\n  - severity: P1"),
+        "type should follow the title line, content: {}",
+        content
+    );
+
+    let listed = Command::new(env!("CARGO_BIN_EXE_dow"))
+        .args(["issue", "list"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        listed.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&listed.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    assert_eq!(json[0]["type"], "other");
 }
 
 #[test]
@@ -1059,12 +1098,12 @@ fn test_issue_list_shows_open_only() {
     let doc = setup_env(dir.path());
 
     fs::write(
-        doc.join("issue/issue_test_2026-06-20_1.md"),
-        "---\nsource: test\nnums: 1\n---\n\n- [ ] ISSUE-I001：open bug\n  - severity: P0\n  - location：a.rs:1\n  - description：test\n  - reproduce：\n  - fix：\n",
+        doc.join("issue/issue_2026-06-20_1.md"),
+        "---\nnums: 1\n---\n\n- [ ] ISSUE-I001：open bug\n  - type: test\n  - severity: P0\n  - location：a.rs:1\n  - description：test\n  - reproduce：\n  - fix：\n",
     ).unwrap();
     fs::write(
-        doc.join("issue/closed_issue_test_2026-06-20_2.md"),
-        "---\nsource: test\nnums: 1\n---\n\n- [x] ISSUE-I002：closed bug\n  - severity: P1\n  - location：b.rs:1\n  - description：done\n  - reproduce：\n  - fix：fixed\n",
+        doc.join("issue/closed_issue_2026-06-20_2.md"),
+        "---\nnums: 1\n---\n\n- [x] ISSUE-I002：closed bug\n  - type: test\n  - severity: P1\n  - location：b.rs:1\n  - description：done\n  - reproduce：\n  - fix：fixed\n",
     ).unwrap();
 
     let output = Command::new(env!("CARGO_BIN_EXE_dow"))
@@ -1079,7 +1118,11 @@ fn test_issue_list_shows_open_only() {
         String::from_utf8_lossy(&output.stderr)
     );
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(json["total"], 1);
+    let items = json.as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["id"], "ISSUE-I001");
+    assert_eq!(items[0]["title"], "open bug");
+    assert_eq!(items[0]["severity"], "P0");
 }
 
 #[test]
@@ -1088,12 +1131,12 @@ fn test_issue_list_all() {
     let doc = setup_env(dir.path());
 
     fs::write(
-        doc.join("issue/issue_test_2026-06-20_1.md"),
-        "---\nsource: test\nnums: 1\n---\n\n- [ ] ISSUE-I001：open bug\n  - severity: P0\n  - location：a.rs:1\n  - description：test\n  - reproduce：\n  - fix：\n",
+        doc.join("issue/issue_2026-06-20_1.md"),
+        "---\nnums: 1\n---\n\n- [ ] ISSUE-I001：open bug\n  - type: test\n  - severity: P0\n  - location：a.rs:1\n  - description：test\n  - reproduce：\n  - fix：\n",
     ).unwrap();
     fs::write(
-        doc.join("issue/closed_issue_test_2026-06-20_2.md"),
-        "---\nsource: test\nnums: 1\n---\n\n- [x] ISSUE-I002：closed bug\n  - severity: P1\n  - location：b.rs:1\n  - description：done\n  - reproduce：\n  - fix：fixed\n",
+        doc.join("issue/closed_issue_2026-06-20_2.md"),
+        "---\nnums: 1\n---\n\n- [x] ISSUE-I002：closed bug\n  - type: test\n  - severity: P1\n  - location：b.rs:1\n  - description：done\n  - reproduce：\n  - fix：fixed\n",
     ).unwrap();
 
     let output = Command::new(env!("CARGO_BIN_EXE_dow"))
@@ -1108,8 +1151,82 @@ fn test_issue_list_all() {
         String::from_utf8_lossy(&output.stderr)
     );
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    let open = json["open"].as_array().unwrap();
-    assert_eq!(open.len(), 2, "should show both open and closed files");
+    let items = json.as_array().unwrap();
+    assert_eq!(items.len(), 2, "should show both open and closed issues");
+    assert_eq!(items[0]["id"], "ISSUE-I001");
+    assert_eq!(items[1]["id"], "ISSUE-I002");
+}
+
+#[test]
+fn test_issue_list_human_format() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_env(dir.path());
+
+    fs::write(
+        doc.join("issue/issue_2026-06-20_1.md"),
+        "---\nnums: 1\n---\n\n- [ ] ISSUE-I001：open bug\n  - type: test\n  - severity: P0\n  - location：a.rs:1\n  - description：test\n  - reproduce：\n  - fix：\n",
+    ).unwrap();
+    fs::write(
+        doc.join("issue/closed_issue_2026-06-20_2.md"),
+        "---\nnums: 1\n---\n\n- [x] ISSUE-I002：closed bug\n  - type: test\n  - severity: P1\n  - location：b.rs:1\n  - description：done\n  - reproduce：\n  - fix：fixed\n",
+    ).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_dow"))
+        .args(["issue", "list", "--all", "-H"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("[ ] ISSUE-I001: open bug [P0]"),
+        "stdout: {}",
+        stdout
+    );
+    assert!(
+        stdout.contains("[x] ISSUE-I002: closed bug [P1]"),
+        "stdout: {}",
+        stdout
+    );
+}
+
+#[test]
+fn test_issue_list_human_format_omits_empty_title() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_env(dir.path());
+
+    fs::write(
+        doc.join("issue/issue_2026-06-20_1.md"),
+        "---\nnums: 1\n---\n\n- [ ] ISSUE-I001：\n  - type: test\n  - severity: P0\n  - location：a.rs:1\n",
+    ).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_dow"))
+        .args(["issue", "list", "-H"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("[ ] ISSUE-I001 [P0]"), "stdout: {}", stdout);
+
+    let output = Command::new(env!("CARGO_BIN_EXE_dow"))
+        .args(["issue", "list"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let item = &json.as_array().unwrap()[0];
+    assert!(item.get("title").is_none(), "item: {}", item);
 }
 
 // ─── Short ID Tests ─────────────────────────────────────────────────────────
@@ -1121,8 +1238,8 @@ fn test_issue_show_accepts_short_id() {
 
     let issue_dir = doc.join("issue");
     fs::write(
-        issue_dir.join("issue_test_2026-07-22_1.md"),
-        "---\nsource: test\nnums: 1\n---\n\n- [ ] ISSUE-I001：Short ID bug\n  - severity: P1\n  - location：src/lib.rs:10\n  - description：test short id\n  - reproduce：use I1\n",
+        issue_dir.join("issue_2026-07-22_1.md"),
+        "---\nnums: 1\n---\n\n- [ ] ISSUE-I001：Short ID bug\n  - type: test\n  - severity: P1\n  - location：src/lib.rs:10\n  - description：test short id\n  - reproduce：use I1\n",
     )
     .unwrap();
 
@@ -1162,8 +1279,8 @@ fn test_issue_close_accepts_short_id() {
 
     let issue_dir = doc.join("issue");
     fs::write(
-        issue_dir.join("issue_test_2026-07-22_1.md"),
-        "---\nsource: test\nnums: 1\n---\n\n- [ ] ISSUE-I001：Close short\n  - severity: P1\n  - location：a.rs:1\n  - description：close with short\n  - reproduce：use I1\n  - fix：patched\n",
+        issue_dir.join("issue_2026-07-22_1.md"),
+        "---\nnums: 1\n---\n\n- [ ] ISSUE-I001：Close short\n  - type: test\n  - severity: P1\n  - location：a.rs:1\n  - description：close with short\n  - reproduce：use I1\n  - fix：patched\n",
     )
     .unwrap();
 

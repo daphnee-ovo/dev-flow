@@ -434,7 +434,7 @@ fn test_context_does_not_block_with_open_issue() {
     let branch = default_branch(&dir);
     let doc = dir.join(".dev-doc").join(&branch);
     fs::write(
-        doc.join("issue/issue_test_2026-05-30_1.md"),
+        doc.join("issue/issue_2026-05-30_1.md"),
         "- [ ] BUG: something broken\n  - severity: P1\n",
     )
     .unwrap();
@@ -540,7 +540,7 @@ fn test_guard_allows_issue_create_prose_metadata_without_claim() {
     let tool_input = serde_json::json!({
         "tool_name": "Bash",
         "tool_input": {
-            "command": "dow issue create --title 'guard issue' --severity P1 --location 'dow/src/hooks/guard.rs' --desc 'The prose contains tee cp mv sed perl dd and > as ordinary text.' --reproduce 'Run the command and observe the guard.' --source other --file '{\"modify\":[\"dow/src/hooks/guard.rs\"]}'"
+            "command": "dow issue create --title 'guard issue' --severity P1 --location 'dow/src/hooks/guard.rs' --desc 'The prose contains tee cp mv sed perl dd and > as ordinary text.' --reproduce 'Run the command and observe the guard.' --type other --file '{\"modify\":[\"dow/src/hooks/guard.rs\"]}'"
         }
     });
     let output = Command::new(env!("CARGO_BIN_EXE_dow"))

@@ -350,9 +350,9 @@ pub struct IssueCreateArgs {
     #[arg(long)]
     pub reproduce: Option<String>,
 
-    /// Issue source (test/audit/other)
-    #[arg(long)]
-    pub source: Option<String>,
+    /// Issue type (test/audit/other)
+    #[arg(long = "type")]
+    pub issue_type: Option<String>,
 
     /// File scope as a JSON object: {"create":[],"modify":[]}
     #[arg(long)]

@@ -17,7 +17,7 @@ fn setup_doctor_fixture(dir: &Path) {
     let branch = common::default_branch(dir);
     let issue_dir = dir.join(".dev-doc").join(branch).join("issue");
     fs::write(
-        issue_dir.join("issue_other_2026-05-26_1.md"),
+        issue_dir.join("issue_2026-05-26_1.md"),
         "- [ ] ISSUE-I001: malformed issue\n  - severity: P1\n  - location: src/main.rs:1\n  - description: missing frontmatter\n  - reproduce: run test\n  - fix:\n",
     )
     .unwrap();
@@ -50,8 +50,8 @@ fn setup_issue_claim_fixture(dir: &Path) {
     let branch = common::default_branch(dir);
     let issue_dir = dir.join(".dev-doc").join(branch).join("issue");
     fs::write(
-        issue_dir.join("issue_test_2026-08-02_1.md"),
-        "---\nsource: test\nnums: 1\n---\n\n- [ ] ISSUE-I001：claim output test\n  - severity: P1\n  - location：src/main.rs:1\n  - description：claim output should include details\n  - reproduce：run dow claim\n  - files_modify: [src/main.rs]\n  - fix：\n",
+        issue_dir.join("issue_2026-08-02_1.md"),
+        "---\nnums: 1\n---\n\n- [ ] ISSUE-I001：claim output test\n  - type: test\n  - severity: P1\n  - location：src/main.rs:1\n  - description：claim output should include details\n  - reproduce：run dow claim\n  - files_modify: [src/main.rs]\n  - fix：\n",
     )
     .unwrap();
     fs::write(dir.join(".gitignore"), ".dev-doc/**/claim.lock\n").unwrap();
@@ -171,10 +171,10 @@ fn fix_alias_matches_doctor_fix() {
         let issue = dir
             .join(".dev-doc")
             .join(branch)
-            .join("issue/issue_other_2026-05-26_1.md");
+            .join("issue/issue_2026-05-26_1.md");
         assert!(issue.exists());
-        assert!(fs::read_to_string(issue)
-            .unwrap()
-            .starts_with("---\nsource: other\n"));
+        let content = fs::read_to_string(issue).unwrap();
+        assert!(content.starts_with("---\nnums: 1\n"));
+        assert!(content.contains("- type: other"));
     }
 }

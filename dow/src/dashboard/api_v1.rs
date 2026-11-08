@@ -36,7 +36,7 @@
 // ├── struct IssueFilesResponse
 // ├── struct IssueListQuery
 // ├── struct IssueCreateBody
-// ├── default_source()
+// ├── default_issue_type()
 // ├── struct IssueFilesInput
 // ├── struct IssuePatchBody
 // ├── handle_list_issues()
@@ -873,7 +873,8 @@ struct IssueItemResponse {
     location: String,
     description: String,
     reproduce: String,
-    source: String,
+    #[serde(rename = "type")]
+    issue_type: String,
     fix: Option<String>,
     files: IssueFilesResponse,
 }
@@ -888,7 +889,8 @@ struct IssueFilesResponse {
 struct IssueListQuery {
     status: Option<String>,
     severity: Option<String>,
-    source: Option<String>,
+    #[serde(rename = "type")]
+    issue_type: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -901,13 +903,13 @@ struct IssueCreateBody {
     description: String,
     #[serde(default)]
     reproduce: String,
-    #[serde(default = "default_source")]
-    source: String,
+    #[serde(rename = "type", default = "default_issue_type")]
+    issue_type: String,
     #[serde(default)]
     files: Option<IssueFilesInput>,
 }
 
-fn default_source() -> String {
+fn default_issue_type() -> String {
     "other".to_string()
 }
 
@@ -968,7 +970,7 @@ fn list_issues(doc_root: &Path, query: &IssueListQuery) -> Result<IssueListRespo
                 location: i.location,
                 description: i.description,
                 reproduce: i.reproduce,
-                source: i.source,
+                issue_type: i.issue_type,
                 fix: if i.fix.is_empty() { None } else { Some(i.fix) },
                 files: IssueFilesResponse {
                     create: i.files_create,
@@ -996,8 +998,8 @@ fn list_issues(doc_root: &Path, query: &IssueListQuery) -> Result<IssueListRespo
                     return false;
                 }
             }
-            if let Some(ref src) = query.source {
-                if i.source != *src {
+            if let Some(ref expected) = query.issue_type {
+                if i.issue_type != *expected {
                     return false;
                 }
             }
@@ -1042,11 +1044,11 @@ fn create_issue(
         )));
     }
 
-    let valid_sources = ["test", "audit", "other"];
-    if !valid_sources.contains(&body.source.as_str()) {
+    let valid_types = ["test", "audit", "other"];
+    if !valid_types.contains(&body.issue_type.as_str()) {
         return Err(ApiError::Validation(format!(
-            "Invalid source '{}'. Allowed: test, audit, other",
-            body.source
+            "Invalid type '{}'. Allowed: test, audit, other",
+            body.issue_type
         )));
     }
 
@@ -1062,7 +1064,7 @@ fn create_issue(
         severity: body.severity,
         location: body.location,
         desc: body.description,
-        source: body.source,
+        issue_type: body.issue_type,
         reproduce: body.reproduce,
         files_modify: files.modify,
         files_create: files.create,
@@ -1092,7 +1094,7 @@ fn create_issue(
             location: detail.location,
             description: detail.description,
             reproduce: detail.reproduce,
-            source: detail.source,
+            issue_type: detail.issue_type,
             fix: if detail.fix.is_empty() {
                 None
             } else {
@@ -1141,7 +1143,7 @@ fn get_issue(doc_root: &Path, id: &str) -> Result<IssueItemResponse, ApiError> {
         location: detail.location,
         description: detail.description,
         reproduce: detail.reproduce,
-        source: detail.source,
+        issue_type: detail.issue_type,
         fix: if detail.fix.is_empty() {
             None
         } else {
@@ -1555,7 +1557,7 @@ struct IssueDetail {
     location: String,
     description: String,
     reproduce: String,
-    source: String,
+    issue_type: String,
     fix: String,
     files_create: Vec<String>,
     files_modify: Vec<String>,
@@ -1581,19 +1583,13 @@ fn get_all_issue_details(doc_root: &Path) -> Vec<IssueDetail> {
     let mut issues = Vec::new();
     for entry in entries {
         if let Ok(content) = fs::read_to_string(entry.path()) {
-            let source = content
-                .lines()
-                .find(|l| l.starts_with("source:"))
-                .map(|l| l.split(':').nth(1).unwrap_or("").trim().to_string())
-                .unwrap_or_else(|| "other".to_string());
-
-            issues.extend(parse_issues_detail(&content, &source));
+            issues.extend(parse_issues_detail(&content));
         }
     }
     issues
 }
 
-fn parse_issues_detail(content: &str, file_source: &str) -> Vec<IssueDetail> {
+fn parse_issues_detail(content: &str) -> Vec<IssueDetail> {
     let mut issues = Vec::new();
     let lines: Vec<&str> = content.lines().collect();
 
@@ -1615,6 +1611,7 @@ fn parse_issues_detail(content: &str, file_source: &str) -> Vec<IssueDetail> {
             continue;
         };
 
+        let mut issue_type = String::new();
         let mut severity = String::new();
         let mut location = String::new();
         let mut description = String::new();
@@ -1629,7 +1626,10 @@ fn parse_issues_detail(content: &str, file_source: &str) -> Vec<IssueDetail> {
             if sub.starts_with("- [ ]") || sub.starts_with("- [x]") {
                 break;
             }
-            if sub.starts_with("- severity:") || sub.starts_with("- severity：") {
+            if sub.starts_with("- type:") || sub.starts_with("- type：") {
+                issue_type = extract_field_value(sub);
+                last_field = "";
+            } else if sub.starts_with("- severity:") || sub.starts_with("- severity：") {
                 severity = extract_field_value(sub);
                 last_field = "severity";
             } else if sub.starts_with("- location:") || sub.starts_with("- location：") {
@@ -1672,7 +1672,7 @@ fn parse_issues_detail(content: &str, file_source: &str) -> Vec<IssueDetail> {
             location,
             description,
             reproduce,
-            source: file_source.to_string(),
+            issue_type,
             fix,
             files_create,
             files_modify,
