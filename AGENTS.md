@@ -10,6 +10,7 @@
   `README.zh-CN.md`, or when preserving user-provided content.
 
 ## 注意事项
+- 默认除 `doctor` 外其他命令，都不做向前兼容。兼容只能由 `doctor --fix` 完成，即完成从旧版本向新版本的迁移。
 - 禁止直接在开发环境测试导致开发环境的流程管理被污染。如需测试，需要在./tmp/test_target_project 中进行测试
 - 严禁更新 A agent 相关内容的时候导致 B agent的支持被破坏
 
