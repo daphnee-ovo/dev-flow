@@ -17,3 +17,5 @@
 ## 2026-11-08
 - 18:43 Merge branch 'feature/prompt' into beta
 - 19:11 feat: move task test scope to a top-level field with command entries
+- 19:17 feat: add doctor --global and make cross-version migration global-only
+- 19:46 fix: fix field order in dow show task output
