@@ -21,7 +21,6 @@
 // ├── validate_spec()
 // ├── validate_all()
 // ├── validate_status_yaml()
-// ├── validate_issue_consistency()
 // ├── validate_no_illegal_files()
 // ├── format_errors_human()
 // ├── is_valid_date()
@@ -284,48 +283,24 @@ pub fn validate_task_file(path: &Path) -> Vec<ValidationError> {
 }
 
 /// Validate issue filename
-/// Valid format: issue_<YYYY-MM-DD>_<seq>.md or closed_issue_<YYYY-MM-DD>_<seq>.md
+/// Valid format: issue_<YYYY-MM-DD>.md
 fn validate_issue_filename(filename: &str) -> Option<ValidationError> {
     let stem = filename.strip_suffix(".md")?;
-    let name_part = if stem.starts_with("closed_issue_") {
-        &stem["closed_issue_".len()..]
-    } else if stem.starts_with("issue_") {
-        &stem["issue_".len()..]
-    } else {
+    let Some(date) = stem.strip_prefix("issue_") else {
         return Some(ValidationError {
             file: filename.to_string(),
             kind: ErrorKind::BadFilename,
-            message: "Filename does not conform to specification (should be issue_<YYYY-MM-DD>_<seq>.md)".into(),
+            message: "Filename does not conform to specification (should be issue_<YYYY-MM-DD>.md)"
+                .into(),
             fixable: false,
         });
     };
 
-    // name_part should be "YYYY-MM-DD_seq", split at last underscore
-    if let Some(last_underscore) = name_part.rfind('_') {
-        let date = &name_part[..last_underscore];
-        let seq = &name_part[last_underscore + 1..];
-
-        if !is_valid_date(date) {
-            return Some(ValidationError {
-                file: filename.to_string(),
-                kind: ErrorKind::BadFilename,
-                message: format!("date '{}' is invalid (expected YYYY-MM-DD)", date),
-                fixable: false,
-            });
-        }
-        if seq.parse::<u32>().is_err() {
-            return Some(ValidationError {
-                file: filename.to_string(),
-                kind: ErrorKind::BadFilename,
-                message: format!("sequence '{}' is not a valid number", seq),
-                fixable: false,
-            });
-        }
-    } else {
+    if !is_valid_date(date) {
         return Some(ValidationError {
             file: filename.to_string(),
             kind: ErrorKind::BadFilename,
-            message: "Filename missing required parts (need date, sequence number)".into(),
+            message: format!("date '{}' is invalid (expected YYYY-MM-DD)", date),
             fixable: false,
         });
     }
@@ -334,48 +309,23 @@ fn validate_issue_filename(filename: &str) -> Option<ValidationError> {
 }
 
 /// Validate task filename
-/// Valid format: task_<YYYY-MM-DD>_<seq>.md or done_task_<YYYY-MM-DD>_<seq>.md
+/// Valid format: task_<YYYY-MM-DD>.md
 fn validate_task_filename(filename: &str) -> Option<ValidationError> {
     let stem = filename.strip_suffix(".md")?;
-    let name_part = if stem.starts_with("done_task_") {
-        &stem["done_task_".len()..]
-    } else if stem.starts_with("task_") {
-        &stem["task_".len()..]
-    } else {
+    let Some(date) = stem.strip_prefix("task_") else {
         return Some(ValidationError {
             file: filename.to_string(),
             kind: ErrorKind::BadFilename,
-            message: "Invalid filename (expected task_<YYYY-MM-DD>_<seq>.md)".into(),
+            message: "Invalid filename (expected task_<YYYY-MM-DD>.md)".into(),
             fixable: false,
         });
     };
 
-    // name_part should be "YYYY-MM-DD_seq", split at last underscore
-    if let Some(last_underscore) = name_part.rfind('_') {
-        let date = &name_part[..last_underscore];
-        let seq = &name_part[last_underscore + 1..];
-
-        if !is_valid_date(date) {
-            return Some(ValidationError {
-                file: filename.to_string(),
-                kind: ErrorKind::BadFilename,
-                message: format!("date '{}' is invalid (expected YYYY-MM-DD)", date),
-                fixable: false,
-            });
-        }
-        if seq.parse::<u32>().is_err() {
-            return Some(ValidationError {
-                file: filename.to_string(),
-                kind: ErrorKind::BadFilename,
-                message: format!("sequence '{}' is not a valid number", seq),
-                fixable: false,
-            });
-        }
-    } else {
+    if !is_valid_date(date) {
         return Some(ValidationError {
             file: filename.to_string(),
             kind: ErrorKind::BadFilename,
-            message: "Filename missing sequence number".into(),
+            message: format!("date '{}' is invalid (expected YYYY-MM-DD)", date),
             fixable: false,
         });
     }
@@ -870,13 +820,12 @@ pub fn validate_spec(doc_root: &Path) -> Vec<ValidationError> {
 }
 
 /// Validate all .dev-doc files
-/// Includes: STATUS.yaml, task/issue content, SPEC sequence, issue consistency, illegal files
+/// Includes: STATUS.yaml, task/issue content, SPEC sequence, illegal files
 pub fn validate_all(doc_root: &Path) -> Vec<ValidationError> {
     let mut errors = validate_status_yaml(doc_root);
     errors.extend(validate_all_issues(doc_root));
     errors.extend(validate_all_tasks(doc_root));
     errors.extend(validate_spec(doc_root));
-    errors.extend(validate_issue_consistency(doc_root));
     errors.extend(validate_no_illegal_files(doc_root));
     errors
 }
@@ -962,48 +911,6 @@ fn validate_status_yaml(doc_root: &Path) -> Vec<ValidationError> {
     errors
 }
 
-/// Validate issue file status consistency (checkbox vs closed_ prefix)
-fn validate_issue_consistency(doc_root: &Path) -> Vec<ValidationError> {
-    let mut errors = Vec::new();
-    let issue_dir = doc_root.join("issue");
-    if !issue_dir.is_dir() {
-        return errors;
-    }
-
-    if let Ok(entries) = fs::read_dir(&issue_dir) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if !name.ends_with(".md") {
-                continue;
-            }
-            let content = match fs::read_to_string(entry.path()) {
-                Ok(c) => c,
-                Err(_) => continue,
-            };
-            let total: usize = content.lines().filter(|l| l.starts_with("- [")).count();
-            let done: usize = content.lines().filter(|l| l.starts_with("- [x]")).count();
-            if total > 0 && total == done && !name.starts_with("closed_") {
-                errors.push(ValidationError {
-                    file: name.clone(),
-                    kind: ErrorKind::InvalidFieldValue,
-                    message: "All issues checked but file not renamed with closed_ prefix".into(),
-                    fixable: true,
-                });
-            }
-            if name.starts_with("closed_") && total > 0 && done < total {
-                errors.push(ValidationError {
-                    file: name.clone(),
-                    kind: ErrorKind::InvalidFieldValue,
-                    message: "File has closed_ prefix but contains unchecked issue items".into(),
-                    fixable: false,
-                });
-            }
-        }
-    }
-
-    errors
-}
-
 /// Detect non-workflow files in .dev-doc/<branch>/
 fn validate_no_illegal_files(doc_root: &Path) -> Vec<ValidationError> {
     let mut errors = Vec::new();
@@ -1063,14 +970,11 @@ fn validate_no_illegal_files(doc_root: &Path) -> Vec<ValidationError> {
                     continue;
                 }
                 if entry.path().is_file() {
-                    if !((name.starts_with("task_") || name.starts_with("done_task_"))
-                        && name.ends_with(".md"))
-                    {
+                    if !(name.starts_with("task_") && name.ends_with(".md")) {
                         errors.push(ValidationError {
                             file: format!("task/{}", name),
                             kind: ErrorKind::BadFilename,
-                            message: "Only task_*.md or done_task_*.md files allowed in task/"
-                                .into(),
+                            message: "Only task_*.md files allowed in task/".into(),
                             fixable: false,
                         });
                     }
@@ -1089,14 +993,11 @@ fn validate_no_illegal_files(doc_root: &Path) -> Vec<ValidationError> {
                     continue;
                 }
                 if entry.path().is_file() {
-                    if !((name.starts_with("issue_") || name.starts_with("closed_issue_"))
-                        && name.ends_with(".md"))
-                    {
+                    if !(name.starts_with("issue_") && name.ends_with(".md")) {
                         errors.push(ValidationError {
                             file: format!("issue/{}", name),
                             kind: ErrorKind::BadFilename,
-                            message: "Only issue_*.md or closed_issue_*.md files allowed in issue/"
-                                .into(),
+                            message: "Only issue_*.md files allowed in issue/".into(),
                             fixable: false,
                         });
                     }
@@ -1318,7 +1219,7 @@ mod tests {
     #[test]
     fn test_unclosed_frontmatter_reported_as_invalid() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("issue_2026-01-01_1.md");
+        let path = dir.path().join("issue_2026-01-01.md");
         // Opening delimiter present, but no closing `---` anywhere.
         fs::write(
             &path,
@@ -1341,7 +1242,7 @@ mod tests {
     #[test]
     fn test_well_formed_frontmatter_not_invalid() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("issue_2026-01-01_2.md");
+        let path = dir.path().join("issue_2026-01-02.md");
         fs::write(
             &path,
             "---\nnums: 1\n---\n\n- [ ] ISSUE-I002: y\n",

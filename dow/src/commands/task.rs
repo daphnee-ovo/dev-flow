@@ -6,6 +6,8 @@
 // ├── struct TaskListItem
 // ├── struct TaskDetail
 // ├── struct TaskFiles
+// ├── struct TaskShowOutput
+// ├── struct BraceGroup
 // ├── struct ReopenImpact
 // ├── expand_braces()
 // ├── expand_file_list()
@@ -22,6 +24,9 @@
 // ├── parse_task_files_arg_value()
 // ├── parse_task_files_value()
 // ├── normalize_task_files()
+// ├── normalize_test_list()
+// ├── is_test_command()
+// ├── strip_test_prefix()
 // ├── validate_task_file_scope()
 // ├── task_input_from_candidate()
 // ├── split_comma()
@@ -35,6 +40,7 @@
 // ├── find_or_create_batch_file()
 // ├── format_task_entry()
 // ├── format_string_list()
+// ├── format_test_entry()
 // ├── count_tasks_in_content()
 // ├── update_frontmatter_nums()
 // ├── struct TaskUpdateInput
@@ -53,16 +59,22 @@
 // ├── generate_trm_token()
 // ├── list()
 // ├── parse_all_tasks_in_file()
-// ├── show()
-// ├── parse_task_detail()
-// ├── parse_inline_list()
-// ├── struct TaskShowOutput
+// ├── show_value()
 // ├── compact_task_files()
+// ├── compact_test_list()
+// ├── flush()
 // ├── compact_file_list()
 // ├── brace_expression()
-// ├── print_task_detail_human()
+// ├── parse_task_detail()
+// ├── migrate_legacy_test_scope()
+// ├── has_legacy_test_scope()
+// ├── parse_test_entry()
+// ├── parse_inline_list()
+// ├── struct DoneResult
 // ├── done_multi()
 // ├── done_single()
+// ├── print_verbose_test_progress()
+// ├── print_task_done_summary()
 // ├── atomic_write()
 // ├── reopen()
 // ├── generate_tro_token()
@@ -881,44 +893,11 @@ fn parse_task_num(id: &str) -> Option<usize> {
 }
 
 fn find_or_create_batch_file(task_dir: &Path, today: &str) -> Result<PathBuf, DowError> {
-    let mut max_seq = 0u32;
-    let prefix_active = format!("task_{}_", today);
-    let prefix_done = format!("done_task_{}_", today);
-
-    if let Ok(entries) = fs::read_dir(task_dir) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if !name.ends_with(".md") {
-                continue;
-            }
-            let seq_str = if name.starts_with(&prefix_active) {
-                Some(&name[prefix_active.len()..name.len() - 3])
-            } else if name.starts_with(&prefix_done) {
-                Some(&name[prefix_done.len()..name.len() - 3])
-            } else {
-                None
-            };
-            if let Some(s) = seq_str {
-                if let Ok(seq) = s.parse::<u32>() {
-                    if seq > max_seq {
-                        max_seq = seq;
-                    }
-                }
-            }
-        }
+    let path = task_dir.join(format!("task_{}.md", today));
+    if path.exists() {
+        return Ok(path);
     }
 
-    // Try appending to existing active batch file with highest seq
-    if max_seq > 0 {
-        let path = task_dir.join(format!("task_{}_{}.md", today, max_seq));
-        if path.exists() {
-            return Ok(path);
-        }
-    }
-
-    // Create new batch file (seq must be above all existing active + done)
-    let seq = max_seq + 1;
-    let path = task_dir.join(format!("task_{}_{}.md", today, seq));
     let frontmatter = format!("---\ntitle: TASK - batch {}\nnums: 0\n---\n\n", today);
     fs::write(&path, &frontmatter)
         .map_err(|e| DowError::new(format!("cannot create batch file: {}", e), 1))?;
@@ -2172,45 +2151,7 @@ fn done_single(id: &str, verbose: bool) -> Result<DoneResult, DowError> {
                 let new_content =
                     content.replace(&format!("- [ ] {}:", id), &format!("- [x] {}:", id));
 
-                // Check if all tasks in file are done
-                if !task_store::has_undone_items(&new_content) {
-                    let filename = path.file_name().unwrap().to_string_lossy().to_string();
-                    let done_filename = format!("done_{}", filename);
-                    let mut done_path = task_dir.join(&done_filename);
-                    // Avoid overwriting existing done_ file
-                    if done_path.exists() {
-                        let mut suffix = 2u32;
-                        loop {
-                            let alt =
-                                format!("done_{}_{}.md", filename.trim_end_matches(".md"), suffix);
-                            done_path = task_dir.join(&alt);
-                            if !done_path.exists() {
-                                break;
-                            }
-                            suffix += 1;
-                        }
-                    }
-
-                    atomic_write(path, &new_content)?;
-                    if let Err(error) = fs::rename(path, &done_path) {
-                        let rollback = atomic_write(path, &content);
-                        return match rollback {
-                            Ok(()) => Err(DowError::new(
-                                format!("cannot rename task file: {}", error),
-                                1,
-                            )),
-                            Err(rollback_error) => Err(DowError::new(
-                                format!(
-                                    "cannot rename task file: {}; rollback failed: {}",
-                                    error, rollback_error
-                                ),
-                                1,
-                            )),
-                        };
-                    }
-                } else {
-                    atomic_write(path, &new_content)?;
-                }
+                atomic_write(path, &new_content)?;
 
                 return Ok(DoneResult {
                     has_tests: test_check.map(|check| check.has_tests).unwrap_or(false),

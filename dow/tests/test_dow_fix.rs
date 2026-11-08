@@ -52,29 +52,31 @@ fn run_fix(dir: &Path) -> serde_json::Value {
 }
 
 #[test]
-fn test_fix_renames_fully_checked_issue_to_closed_prefix() {
+fn test_fix_leaves_checked_issue_file_in_place() {
     let dir = tempfile::tempdir().unwrap();
     let doc = setup_env(dir.path());
 
     fs::write(
-        doc.join("issue/issue_2026-06-20_1.md"),
+        doc.join("issue/issue_2026-06-20.md"),
         "---\nnums: 1\n---\n\n- [x] ISSUE-I001：fixed\n  - type: other\n  - severity: P1\n  - location：a.rs:1\n  - description：done\n  - reproduce：\n  - fix：patched\n",
     )
     .unwrap();
 
     let result = run_fix(dir.path());
     let fixed = result["fixed"].as_array().unwrap();
-    assert!(fixed
-        .iter()
-        .any(|item| item.as_str().unwrap().contains("closed_")));
-    assert!(doc
-        .join("issue/closed_issue_2026-06-20_1.md")
-        .exists());
-    assert!(!doc.join("issue/issue_2026-06-20_1.md").exists());
+    assert!(
+        !fixed
+            .iter()
+            .any(|item| item.as_str().unwrap().contains("closed_")),
+        "fixed: {:?}",
+        fixed
+    );
+    assert!(doc.join("issue/issue_2026-06-20.md").exists());
+    assert!(!doc.join("issue/closed_issue_2026-06-20.md").exists());
 }
 
 #[test]
-fn test_fix_renumbers_duplicate_issue_ids_across_closed_files() {
+fn test_fix_renumbers_duplicate_issue_ids_across_files() {
     let dir = tempfile::tempdir().unwrap();
     let doc = setup_env(dir.path());
 
@@ -83,7 +85,7 @@ fn test_fix_renumbers_duplicate_issue_ids_across_closed_files() {
         ("2026-06-18", "b.rs:1", "old two"),
     ] {
         fs::write(
-            doc.join(format!("issue/closed_issue_{}_1.md", date)),
+            doc.join(format!("issue/issue_{}.md", date)),
             format!(
                 "---\nnums: 1\n---\n\n- [x] ISSUE-I001：{}\n  - type: other\n  - severity: P1\n  - location：{}\n  - description：done\n  - reproduce：\n  - fix：patched\n",
                 title, location
@@ -98,8 +100,8 @@ fn test_fix_renumbers_duplicate_issue_ids_across_closed_files() {
         .iter()
         .any(|item| item.as_str().unwrap().contains("renumbering")));
 
-    let first = fs::read_to_string(doc.join("issue/closed_issue_2026-06-17_1.md")).unwrap();
-    let second = fs::read_to_string(doc.join("issue/closed_issue_2026-06-18_1.md")).unwrap();
+    let first = fs::read_to_string(doc.join("issue/issue_2026-06-17.md")).unwrap();
+    let second = fs::read_to_string(doc.join("issue/issue_2026-06-18.md")).unwrap();
     assert!(first.contains("ISSUE-I001"));
     assert!(second.contains("ISSUE-I002"));
 }

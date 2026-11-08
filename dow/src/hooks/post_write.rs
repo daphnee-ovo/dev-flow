@@ -1,3 +1,16 @@
+// FrameworkTree
+// post_write.rs
+// ├── run()
+// ├── enter_audit_mode()
+// ├── check_task_completion()
+// ├── check_issue_completion()
+// ├── exit_audit_mode()
+// ├── read_file_path_from_stdin()
+// ├── check_persistent_docs_reminder()
+// ├── check_code_sync()
+// ├── emit_message()
+// └── emit_warning()
+
 // dow/src/hooks/
 // ├── post_write.rs  -- dow hooks post-write (post-write hooks)
 //    Merged: update-status / audit trigger / task completion / done_/closed_ rename / sync reminder
@@ -195,35 +208,6 @@ fn check_task_completion(doc_root: &Path, status_file: &Path, codex_hook: bool) 
             }
         }
     }
-
-    // Auto-rename with done_ prefix
-    for entry in &entries {
-        let name = entry.file_name().to_string_lossy().to_string();
-        if !name.starts_with("task_") || !name.ends_with(".md") {
-            continue;
-        }
-        if let Ok(content) = fs::read_to_string(entry.path()) {
-            let file_total = content.lines().filter(|l| l.starts_with("- [")).count();
-            let file_done = content.lines().filter(|l| l.starts_with("- [x]")).count();
-            if file_total > 0 && file_total == file_done {
-                let new_name = format!("done_{}", name);
-                let new_path = task_dir.join(&new_name);
-                if !new_path.exists() {
-                    if let Err(e) = fs::rename(entry.path(), &new_path) {
-                        emit_warning(format!(
-                            "[dow] Warning: failed to rename task file to done_ ({}): {}",
-                            name, e
-                        ));
-                    } else {
-                        emit_message(
-                            codex_hook,
-                            format!("[dev-flow] Batch fully completed, marked: {}", new_name),
-                        );
-                    }
-                }
-            }
-        }
-    }
 }
 
 fn check_issue_completion(doc_root: &Path, status_file: &Path, mode: &str, codex_hook: bool) {
@@ -243,25 +227,8 @@ fn check_issue_completion(doc_root: &Path, status_file: &Path, mode: &str, codex
                 continue;
             }
             if let Ok(content) = fs::read_to_string(entry.path()) {
-                let file_total = content.lines().filter(|l| l.starts_with("- [")).count();
-                let file_done = content.lines().filter(|l| l.starts_with("- [x]")).count();
-                if file_total > 0 && file_total == file_done {
-                    let new_name = format!("closed_{}", name);
-                    let new_path = issue_dir.join(&new_name);
-                    if !new_path.exists() {
-                        if let Err(e) = fs::rename(entry.path(), &new_path) {
-                            emit_warning(format!(
-                                "[dow] Warning: failed to rename issue file to closed_ ({}): {}",
-                                name, e
-                            ));
-                        } else {
-                            emit_message(
-                                codex_hook,
-                                format!("[dev-flow] All issues closed: {}", new_name),
-                            );
-                        }
-                    }
-                } else {
+                let file_open = content.lines().filter(|l| l.starts_with("- [ ]")).count();
+                if file_open > 0 {
                     has_open_issue = true;
                 }
             }

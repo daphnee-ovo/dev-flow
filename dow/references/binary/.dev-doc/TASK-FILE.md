@@ -2,9 +2,9 @@
 
 ## 路径
 
-`.dev-doc/<branch>/task/task_<YYYY-MM-DD>_<seq>.md`（使用 `dow task create` 创建）
+`.dev-doc/<branch>/task/task_<YYYY-MM-DD>.md`（使用 `dow task create` 创建，同一天追加到同一文件）
 
-完成标记：hook 自动重命名为 `done_task_<YYYY-MM-DD>_<seq>.md`
+完成状态只由条目的 checkbox 表达，文件名不随状态变化。
 
 ## Public Input
 
@@ -140,12 +140,12 @@ nums: <任务总数>
 
 ## 完成规则
 
-- 完成任务后需手动将 `[ ]` 改为 `[x]`，但不需要手动重命名文件（hook 自动完成）
-- 文件内所有 checkbox 均为 `[x]` → hook 自动重命名为 `done_` 前缀
-- `/iterate` 时 `done_task_*.md` 自动归档到 `dev-doc/archive.db`（SQLite），源文件删除
-- `/iterate` 前会阻断未完成 task；能进入归档时，active task 文件已经全部完成并会随 done_task 一起归档
+- 完成任务后需将 `[ ]` 改为 `[x]`（`dow task done` 或手动编辑），文件名保持不变
+- `/iterate` 时归档已勾选的条目到 `.dev-doc/archive.db`（SQLite）；文件中没有剩余条目时删除文件
+- audit 模式只归档已勾选条目，未勾选条目留在原文件带入下一轮
+- `/iterate` 前会阻断未完成 task（audit 模式除外）
 
 ## 命名规则
 
-- `seq`：当天的序号，从 1 开始
-- 创建新 task：`dow task create`（自动计算序号）
+- 每个分支每天一个文件：`task_<YYYY-MM-DD>.md`
+- 创建新 task：`dow task create`（同一天追加到当天文件）

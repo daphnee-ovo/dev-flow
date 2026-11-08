@@ -166,6 +166,53 @@ fn test_issue_create_with_optional_files() {
 }
 
 #[test]
+fn test_issue_create_appends_to_today_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_env(dir.path());
+
+    for title in ["first", "second"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_dow"))
+            .args([
+                "issue",
+                "create",
+                "--title",
+                title,
+                "--severity",
+                "P1",
+                "--location",
+                "a.rs:1",
+                "--desc",
+                "d",
+                "--reproduce",
+                "r",
+                "--type",
+                "other",
+                "--file",
+                r#"{"modify":["a.rs"]}"#,
+            ])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let files: Vec<_> = fs::read_dir(doc.join("issue"))
+        .unwrap()
+        .flatten()
+        .collect();
+    assert_eq!(files.len(), 1, "one per-day issue file");
+    let content = fs::read_to_string(files[0].path()).unwrap();
+    assert!(content.contains("nums: 2"), "content: {}", content);
+    assert!(content.contains("ISSUE-I001"), "content: {}", content);
+    assert!(content.contains("ISSUE-I002"), "content: {}", content);
+    assert_eq!(content.matches("- [ ]").count(), 2);
+}
+
+#[test]
 fn test_issue_create_batch_json_single_file() {
     let dir = tempfile::tempdir().unwrap();
     let doc = setup_env(dir.path());
@@ -318,7 +365,7 @@ fn test_issue_create_rejects_mixed_cli_and_stdin() {
 fn test_issue_update_nested_files_incremental() {
     let dir = tempfile::tempdir().unwrap();
     let doc = setup_env(dir.path());
-    let issue_path = doc.join("issue/issue_2026-06-25_1.md");
+    let issue_path = doc.join("issue/issue_2026-06-25.md");
     fs::write(
         &issue_path,
         "---\nnums: 1\n---\n\n- [ ] ISSUE-I001：Update scope\n  - type: other\n  - severity: P1\n  - location：src/old.rs:1\n  - description：d\n  - reproduce：r\n  - files_modify: [old.rs]\n  - fix：\n",
@@ -351,7 +398,7 @@ fn test_issue_update_nested_files_incremental() {
 fn test_issue_update_rejects_task_test_scope() {
     let dir = tempfile::tempdir().unwrap();
     let doc = setup_env(dir.path());
-    let issue_path = doc.join("issue/issue_2026-06-25_1.md");
+    let issue_path = doc.join("issue/issue_2026-06-25.md");
     fs::write(
         &issue_path,
         "---\nnums: 1\n---\n\n- [ ] ISSUE-I001：Issue\n  - type: other\n  - severity: P1\n  - location：src/a.rs:1\n  - description：d\n  - reproduce：r\n  - files_modify: [src/a.rs]\n  - fix：\n",
@@ -627,7 +674,7 @@ fn test_issue_create_auto_increments_id() {
 
     // Pre-populate an existing issue
     fs::write(
-        doc.join("issue/issue_2026-06-20_1.md"),
+        doc.join("issue/issue_2026-06-20.md"),
         "---\nnums: 1\n---\n\n- [ ] ISSUE-I001：existing issue\n  - type: other\n  - severity: P1\n  - location：a.rs:1\n  - description：test\n  - reproduce：\n  - fix：\n",
     ).unwrap();
 
@@ -699,7 +746,7 @@ fn test_issue_show() {
     let doc = setup_env(dir.path());
 
     fs::write(
-        doc.join("issue/issue_2026-06-20_1.md"),
+        doc.join("issue/issue_2026-06-20.md"),
         "---\nnums: 1\n---\n\n- [ ] ISSUE-I001：parser crash\n  - type: test\n  - severity: P0\n  - location：src/parser.rs:42\n  - description：crashes on empty\n  - reproduce：run with empty file\n  - files_modify: [src/parser.rs]\n  - fix：\n",
     ).unwrap();
 
@@ -745,7 +792,7 @@ fn test_issue_show_closed() {
     let doc = setup_env(dir.path());
 
     fs::write(
-        doc.join("issue/closed_issue_2026-06-20_1.md"),
+        doc.join("issue/issue_2026-06-21.md"),
         "---\nnums: 1\n---\n\n- [x] ISSUE-I001：fixed bug\n  - type: test\n  - severity: P1\n  - location：a.rs:1\n  - description：was broken\n  - reproduce：\n  - fix：patched\n",
     ).unwrap();
 
@@ -773,7 +820,7 @@ fn test_issue_close() {
     let doc = setup_env(dir.path());
 
     fs::write(
-        doc.join("issue/issue_2026-06-20_1.md"),
+        doc.join("issue/issue_2026-06-20.md"),
         "---\nnums: 1\n---\n\n- [ ] ISSUE-I001：bug to fix\n  - type: test\n  - severity: P0\n  - location：x.rs:1\n  - description：broken\n  - reproduce：\n  - fix：patched the null check\n",
     ).unwrap();
 
@@ -790,12 +837,11 @@ fn test_issue_close() {
     );
     assert!(output.stdout.is_empty(), "should be silent on success");
 
-    // File should be renamed to closed_
-    assert!(doc.join("issue/closed_issue_2026-06-20_1.md").exists());
-    assert!(!doc.join("issue/issue_2026-06-20_1.md").exists());
+    // File is not renamed; state lives in the checkbox
+    assert!(doc.join("issue/issue_2026-06-20.md").exists());
 
     // Content should have [x]
-    let content = fs::read_to_string(doc.join("issue/closed_issue_2026-06-20_1.md")).unwrap();
+    let content = fs::read_to_string(doc.join("issue/issue_2026-06-20.md")).unwrap();
     assert!(content.contains("- [x]"));
     assert!(!content.contains("- [ ]"));
 }
@@ -806,7 +852,7 @@ fn test_issue_close_already_closed() {
     let doc = setup_env(dir.path());
 
     fs::write(
-        doc.join("issue/closed_issue_2026-06-20_1.md"),
+        doc.join("issue/issue_2026-06-21.md"),
         "---\nnums: 1\n---\n\n- [x] ISSUE-I001：already done\n  - type: test\n  - severity: P1\n  - location：a.rs:1\n  - description：done\n  - reproduce：\n  - fix：fixed\n",
     ).unwrap();
 
@@ -828,7 +874,7 @@ fn test_issue_close_multi_item_file_partial() {
 
     // File with 2 issues, close only one
     fs::write(
-        doc.join("issue/issue_2026-06-20_1.md"),
+        doc.join("issue/issue_2026-06-20.md"),
         "---\nnums: 2\n---\n\n- [ ] ISSUE-I001：first bug\n  - type: test\n  - severity: P1\n  - location：a.rs:1\n  - description：bug1\n  - reproduce：\n  - fix：fixed null pointer\n- [ ] ISSUE-I002：second bug\n  - type: test\n  - severity: P2\n  - location：b.rs:2\n  - description：bug2\n  - reproduce：\n  - fix：\n",
     ).unwrap();
 
@@ -845,10 +891,10 @@ fn test_issue_close_multi_item_file_partial() {
     );
 
     // File should NOT be renamed (still has open issues)
-    assert!(doc.join("issue/issue_2026-06-20_1.md").exists());
-    assert!(!doc.join("issue/closed_issue_2026-06-20_1.md").exists());
+    assert!(doc.join("issue/issue_2026-06-20.md").exists());
+    assert!(!doc.join("issue/issue_2026-06-21.md").exists());
 
-    let content = fs::read_to_string(doc.join("issue/issue_2026-06-20_1.md")).unwrap();
+    let content = fs::read_to_string(doc.join("issue/issue_2026-06-20.md")).unwrap();
     assert!(
         content.contains("- [x] ISSUE-I001"),
         "I001 should be checked"
@@ -867,7 +913,7 @@ fn test_issue_reopen_preview() {
     let doc = setup_env(dir.path());
 
     fs::write(
-        doc.join("issue/closed_issue_2026-06-20_1.md"),
+        doc.join("issue/issue_2026-06-21.md"),
         "---\nnums: 1\n---\n\n- [x] ISSUE-I001：closed bug\n  - type: test\n  - severity: P1\n  - location：a.rs:1\n  - description：was broken\n  - reproduce：\n  - fix：fixed it\n",
     ).unwrap();
 
@@ -894,7 +940,7 @@ fn test_issue_reopen_with_confirm() {
     let doc = setup_env(dir.path());
 
     fs::write(
-        doc.join("issue/closed_issue_2026-06-20_1.md"),
+        doc.join("issue/issue_2026-06-21.md"),
         "---\nnums: 1\n---\n\n- [x] ISSUE-I001：closed bug\n  - type: test\n  - severity: P1\n  - location：a.rs:1\n  - description：was broken\n  - reproduce：\n  - fix：fixed it\n",
     ).unwrap();
 
@@ -921,12 +967,11 @@ fn test_issue_reopen_with_confirm() {
     );
     assert!(output.stdout.is_empty(), "should be silent on success");
 
-    // File should be renamed back (no closed_ prefix)
-    assert!(doc.join("issue/issue_2026-06-20_1.md").exists());
-    assert!(!doc.join("issue/closed_issue_2026-06-20_1.md").exists());
+    // File keeps its name; only the checkbox changes
+    assert!(doc.join("issue/issue_2026-06-21.md").exists());
 
     // Content should have [ ] again
-    let content = fs::read_to_string(doc.join("issue/issue_2026-06-20_1.md")).unwrap();
+    let content = fs::read_to_string(doc.join("issue/issue_2026-06-21.md")).unwrap();
     assert!(content.contains("- [ ]"));
     assert!(!content.contains("- [x]"));
 }
@@ -937,7 +982,7 @@ fn test_issue_reopen_wrong_token() {
     let doc = setup_env(dir.path());
 
     fs::write(
-        doc.join("issue/closed_issue_2026-06-20_1.md"),
+        doc.join("issue/issue_2026-06-21.md"),
         "---\nnums: 1\n---\n\n- [x] ISSUE-I001：closed bug\n  - type: test\n  - severity: P1\n  - location：a.rs:1\n  - description：was broken\n  - reproduce：\n  - fix：fixed it\n",
     ).unwrap();
 
@@ -962,7 +1007,7 @@ fn test_issue_reopen_not_closed() {
     let doc = setup_env(dir.path());
 
     fs::write(
-        doc.join("issue/issue_2026-06-20_1.md"),
+        doc.join("issue/issue_2026-06-20.md"),
         "---\nnums: 1\n---\n\n- [ ] ISSUE-I001：open bug\n  - type: test\n  - severity: P1\n  - location：a.rs:1\n  - description：still open\n  - reproduce：\n  - fix：\n",
     ).unwrap();
 
@@ -1067,15 +1112,20 @@ fn test_doctor_migrates_legacy_issue_source_to_type() {
         String::from_utf8_lossy(&output.stderr)
     );
 
-    let migrated = doc.join("issue/issue_2026-06-20_1.md");
-    assert!(migrated.exists(), "legacy filename should be renamed");
+    let migrated = doc.join("issue/issue_2026-06-20.md");
+    assert!(migrated.exists(), "legacy file should be merged into the per-day file");
     assert!(!doc.join("issue/issue_other_2026-06-20_1.md").exists());
-    let content = fs::read_to_string(&migrated).unwrap();
-    assert!(!content.contains("source:"), "content: {}", content);
+
+    let migrated_content = fs::read_to_string(&migrated).unwrap();
     assert!(
-        content.contains("- [ ] ISSUE-I001：legacy\n  - type: other\n  - severity: P1"),
+        !migrated_content.contains("source:"),
+        "content: {}",
+        migrated_content
+    );
+    assert!(
+        migrated_content.contains("- [ ] ISSUE-I001：legacy\n  - type: other\n  - severity: P1"),
         "type should follow the title line, content: {}",
-        content
+        migrated_content
     );
 
     let listed = Command::new(env!("CARGO_BIN_EXE_dow"))
@@ -1098,11 +1148,11 @@ fn test_issue_list_shows_open_only() {
     let doc = setup_env(dir.path());
 
     fs::write(
-        doc.join("issue/issue_2026-06-20_1.md"),
+        doc.join("issue/issue_2026-06-20.md"),
         "---\nnums: 1\n---\n\n- [ ] ISSUE-I001：open bug\n  - type: test\n  - severity: P0\n  - location：a.rs:1\n  - description：test\n  - reproduce：\n  - fix：\n",
     ).unwrap();
     fs::write(
-        doc.join("issue/closed_issue_2026-06-20_2.md"),
+        doc.join("issue/issue_2026-06-21.md"),
         "---\nnums: 1\n---\n\n- [x] ISSUE-I002：closed bug\n  - type: test\n  - severity: P1\n  - location：b.rs:1\n  - description：done\n  - reproduce：\n  - fix：fixed\n",
     ).unwrap();
 
@@ -1131,11 +1181,11 @@ fn test_issue_list_all() {
     let doc = setup_env(dir.path());
 
     fs::write(
-        doc.join("issue/issue_2026-06-20_1.md"),
+        doc.join("issue/issue_2026-06-20.md"),
         "---\nnums: 1\n---\n\n- [ ] ISSUE-I001：open bug\n  - type: test\n  - severity: P0\n  - location：a.rs:1\n  - description：test\n  - reproduce：\n  - fix：\n",
     ).unwrap();
     fs::write(
-        doc.join("issue/closed_issue_2026-06-20_2.md"),
+        doc.join("issue/issue_2026-06-21.md"),
         "---\nnums: 1\n---\n\n- [x] ISSUE-I002：closed bug\n  - type: test\n  - severity: P1\n  - location：b.rs:1\n  - description：done\n  - reproduce：\n  - fix：fixed\n",
     ).unwrap();
 
@@ -1163,11 +1213,11 @@ fn test_issue_list_human_format() {
     let doc = setup_env(dir.path());
 
     fs::write(
-        doc.join("issue/issue_2026-06-20_1.md"),
+        doc.join("issue/issue_2026-06-20.md"),
         "---\nnums: 1\n---\n\n- [ ] ISSUE-I001：open bug\n  - type: test\n  - severity: P0\n  - location：a.rs:1\n  - description：test\n  - reproduce：\n  - fix：\n",
     ).unwrap();
     fs::write(
-        doc.join("issue/closed_issue_2026-06-20_2.md"),
+        doc.join("issue/issue_2026-06-21.md"),
         "---\nnums: 1\n---\n\n- [x] ISSUE-I002：closed bug\n  - type: test\n  - severity: P1\n  - location：b.rs:1\n  - description：done\n  - reproduce：\n  - fix：fixed\n",
     ).unwrap();
 
@@ -1201,7 +1251,7 @@ fn test_issue_list_human_format_omits_empty_title() {
     let doc = setup_env(dir.path());
 
     fs::write(
-        doc.join("issue/issue_2026-06-20_1.md"),
+        doc.join("issue/issue_2026-06-20.md"),
         "---\nnums: 1\n---\n\n- [ ] ISSUE-I001：\n  - type: test\n  - severity: P0\n  - location：a.rs:1\n",
     ).unwrap();
 
@@ -1238,7 +1288,7 @@ fn test_issue_show_accepts_short_id() {
 
     let issue_dir = doc.join("issue");
     fs::write(
-        issue_dir.join("issue_2026-07-22_1.md"),
+        issue_dir.join("issue_2026-07-22.md"),
         "---\nnums: 1\n---\n\n- [ ] ISSUE-I001：Short ID bug\n  - type: test\n  - severity: P1\n  - location：src/lib.rs:10\n  - description：test short id\n  - reproduce：use I1\n",
     )
     .unwrap();
@@ -1279,7 +1329,7 @@ fn test_issue_close_accepts_short_id() {
 
     let issue_dir = doc.join("issue");
     fs::write(
-        issue_dir.join("issue_2026-07-22_1.md"),
+        issue_dir.join("issue_2026-07-22.md"),
         "---\nnums: 1\n---\n\n- [ ] ISSUE-I001：Close short\n  - type: test\n  - severity: P1\n  - location：a.rs:1\n  - description：close with short\n  - reproduce：use I1\n  - fix：patched\n",
     )
     .unwrap();

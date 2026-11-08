@@ -24,7 +24,6 @@
 // ├── read_issue_stdin_if_available()
 // ├── render_issue_entry()
 // ├── create_issue_batch()
-// ├── write_issue_batch()
 // ├── struct IssueUpdateInput
 // ├── update()
 // ├── resolve_issue_update_input()
@@ -48,7 +47,6 @@
 // ├── struct ParsedIssueItem
 // ├── find_issue_by_id()
 // ├── next_issue_id()
-// ├── next_file_seq()
 // ├── generate_iro_token()
 // └── parse_issue_items()
 
@@ -581,65 +579,47 @@ pub(crate) fn create_issue_batch(records: Vec<IssueCreateRecord>) -> Result<Vec<
     let today = Local::now().format("%Y-%m-%d").to_string();
     let mut next_id = next_issue_id(&issue_dir);
     let mut ids = Vec::new();
-    let mut content = format!("---\nnums: {}\n---\n\n", records.len());
+    let mut entries = String::new();
 
     for item in records {
         let id = format!("ISSUE-I{:03}", next_id);
         next_id += 1;
         ids.push(id.clone());
-        content.push_str(&render_issue_entry(&id, &item));
+        entries.push_str(&render_issue_entry(&id, &item));
     }
 
-    let seq = next_file_seq(&issue_dir, &today);
-    let filename = format!("issue_{}_{}.md", today, seq);
-    write_issue_batch(&issue_dir, &[(filename, content)])?;
+    let filename = format!("issue_{}.md", today);
+    let path = issue_dir.join(&filename);
+    let mut content = if path.exists() {
+        fs::read_to_string(&path)
+            .map_err(|e| DowError::new(format!("Failed to read issue file: {}", e), 1))?
+    } else {
+        String::from("---\nnums: 0\n---\n\n")
+    };
+    if !content.ends_with('\n') {
+        content.push('\n');
+    }
+    content.push_str(&entries);
+    let item_count = content.lines().filter(|line| line.starts_with("- [")).count();
+    content = update_issue_frontmatter_nums(&content, item_count);
+
+    let temp_path = issue_dir.join(format!(".{}.tmp", filename));
+    if let Err(error) = fs::write(&temp_path, &content) {
+        let _ = fs::remove_file(&temp_path);
+        return Err(DowError::new(
+            format!("Failed to stage issue file: {}", error),
+            1,
+        ));
+    }
+    if let Err(error) = fs::rename(&temp_path, &path) {
+        let _ = fs::remove_file(&temp_path);
+        return Err(DowError::new(
+            format!("Failed to commit issue file: {}", error),
+            1,
+        ));
+    }
+
     Ok(ids)
-}
-
-fn write_issue_batch(issue_dir: &PathBuf, files: &[(String, String)]) -> Result<(), DowError> {
-    let mut staged = Vec::new();
-
-    for (filename, content) in files {
-        let final_path = issue_dir.join(filename);
-        if final_path.exists() {
-            return Err(DowError::new(
-                format!("issue file already exists: {}", final_path.display()),
-                1,
-            ));
-        }
-
-        let temp_path = issue_dir.join(format!(".{}.tmp", filename));
-        if let Err(error) = fs::write(&temp_path, content) {
-            for (_, path) in &staged {
-                let _ = fs::remove_file(path);
-            }
-            let _ = fs::remove_file(&temp_path);
-            return Err(DowError::new(
-                format!("Failed to stage issue file: {}", error),
-                1,
-            ));
-        }
-        staged.push((final_path, temp_path));
-    }
-
-    let mut committed = Vec::new();
-    for (final_path, temp_path) in &staged {
-        if let Err(error) = fs::rename(temp_path, final_path) {
-            for path in &committed {
-                let _ = fs::remove_file(path);
-            }
-            for (_, path) in &staged {
-                let _ = fs::remove_file(path);
-            }
-            return Err(DowError::new(
-                format!("Failed to commit issue file: {}", error),
-                1,
-            ));
-        }
-        committed.push(final_path.clone());
-    }
-
-    Ok(())
 }
 
 // ─── Update ─────────────────────────────────────────────────────────────────
@@ -689,14 +669,9 @@ fn update(args: IssueUpdateArgs) -> Result<i32, DowError> {
     let doc_root_path = doc_root::resolve(crate::core::DOC_DIR);
     let issue_dir = doc_root_path.join("issue");
 
-    let (file_path, _line_content, parsed) = find_issue_by_id(&issue_dir, &id)?;
-    let filename = file_path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_string();
+    let (file_path, line_content, parsed) = find_issue_by_id(&issue_dir, &id)?;
 
-    if filename.starts_with("closed_") {
+    if line_content.starts_with("- [x]") {
         return Err(DowError::new(
             format!("cannot update closed issue {} (use 'reopen' first)", id),
             1,
@@ -979,14 +954,9 @@ fn remove(args: IssueRemoveArgs, human: bool) -> Result<i32, DowError> {
     let doc_root_path = doc_root::resolve(crate::core::DOC_DIR);
     let issue_dir = doc_root_path.join("issue");
 
-    let (file_path, _line_content, parsed) = find_issue_by_id(&issue_dir, &args.id)?;
-    let filename = file_path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_string();
+    let (file_path, line_content, parsed) = find_issue_by_id(&issue_dir, &args.id)?;
 
-    if filename.starts_with("closed_") {
+    if line_content.starts_with("- [x]") {
         return Err(DowError::new(
             format!(
                 "cannot remove closed issue {} (only open issues can be removed)",
@@ -1280,14 +1250,14 @@ pub(crate) fn show_value(id: &str, include_files: bool) -> Result<Value, DowErro
     let doc_root_path = doc_root::resolve(crate::core::DOC_DIR);
     let issue_dir = doc_root_path.join("issue");
 
-    let (file_path, _line_content, parsed) = find_issue_by_id(&issue_dir, id)?;
+    let (file_path, line_content, parsed) = find_issue_by_id(&issue_dir, id)?;
     let filename = file_path
         .file_name()
         .unwrap_or_default()
         .to_string_lossy()
         .to_string();
 
-    let status = if filename.starts_with("closed_") {
+    let status = if line_content.starts_with("- [x]") {
         "closed"
     } else {
         "open"
@@ -1340,15 +1310,10 @@ fn close(id: &str) -> Result<i32, DowError> {
     let doc_root_path = doc_root::resolve(crate::core::DOC_DIR);
     let issue_dir = doc_root_path.join("issue");
 
-    let (file_path, _line_content, parsed) = find_issue_by_id(&issue_dir, id)?;
-    let filename = file_path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_string();
+    let (file_path, line_content, parsed) = find_issue_by_id(&issue_dir, id)?;
 
     // Must be open (not already closed)
-    if filename.starts_with("closed_") {
+    if line_content.starts_with("- [x]") {
         return Err(DowError::new(format!("Issue {} is already closed", id), 1));
     }
 
@@ -1389,24 +1354,6 @@ fn close(id: &str) -> Result<i32, DowError> {
     fs::write(&file_path, &final_content)
         .map_err(|e| DowError::new(format!("Failed to write issue file: {}", e), 1))?;
 
-    // Check if all issues in file are now closed; if so rename to closed_
-    let updated_content = fs::read_to_string(&file_path).unwrap_or_default();
-    let total: usize = updated_content
-        .lines()
-        .filter(|l| l.starts_with("- ["))
-        .count();
-    let done: usize = updated_content
-        .lines()
-        .filter(|l| l.starts_with("- [x]"))
-        .count();
-
-    if total > 0 && total == done {
-        let new_filename = format!("closed_{}", filename);
-        let new_path = issue_dir.join(&new_filename);
-        fs::rename(&file_path, &new_path)
-            .map_err(|e| DowError::new(format!("Failed to rename issue file: {}", e), 1))?;
-    }
-
     // Silent on success
     Ok(0)
 }
@@ -1415,15 +1362,10 @@ fn reopen(args: IssueReopenArgs, human: bool) -> Result<i32, DowError> {
     let doc_root_path = doc_root::resolve(crate::core::DOC_DIR);
     let issue_dir = doc_root_path.join("issue");
 
-    let (file_path, _line_content, parsed) = find_issue_by_id(&issue_dir, &args.id)?;
-    let filename = file_path
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_string();
+    let (file_path, line_content, parsed) = find_issue_by_id(&issue_dir, &args.id)?;
 
     // Must be closed
-    let is_checked = _line_content.starts_with("- [x]");
+    let is_checked = line_content.starts_with("- [x]");
     if !is_checked {
         return Err(DowError::new(
             format!("Issue {} is not closed, cannot reopen", args.id),
@@ -1501,14 +1443,6 @@ fn reopen(args: IssueReopenArgs, human: bool) -> Result<i32, DowError> {
             };
             fs::write(&file_path, &final_content)
                 .map_err(|e| DowError::new(format!("Failed to write issue file: {}", e), 1))?;
-
-            // Remove closed_ prefix if present
-            if filename.starts_with("closed_") {
-                let new_filename = filename.strip_prefix("closed_").unwrap();
-                let new_path = issue_dir.join(new_filename);
-                fs::rename(&file_path, &new_path)
-                    .map_err(|e| DowError::new(format!("Failed to rename issue file: {}", e), 1))?;
-            }
 
             // Silent on success
             Ok(0)
@@ -1797,36 +1731,6 @@ fn next_issue_id(issue_dir: &PathBuf) -> u32 {
     }
 
     max_id + 1
-}
-
-/// Get next file sequence number for a given date
-fn next_file_seq(issue_dir: &PathBuf, date: &str) -> u32 {
-    let mut max_seq: u32 = 0;
-    let prefix = format!("issue_{}_", date);
-    let closed_prefix = format!("closed_issue_{}_", date);
-
-    if let Ok(entries) = fs::read_dir(issue_dir) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            let seq_str = if let Some(rest) = name.strip_prefix(&prefix) {
-                rest.strip_suffix(".md")
-            } else if let Some(rest) = name.strip_prefix(&closed_prefix) {
-                rest.strip_suffix(".md")
-            } else {
-                None
-            };
-
-            if let Some(s) = seq_str {
-                if let Ok(n) = s.parse::<u32>() {
-                    if n > max_seq {
-                        max_seq = n;
-                    }
-                }
-            }
-        }
-    }
-
-    max_seq + 1
 }
 
 /// Generate deterministic IRO token from issue ID

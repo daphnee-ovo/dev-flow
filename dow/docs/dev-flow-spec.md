@@ -11,12 +11,10 @@
     ├── BRAINSTORM.md                      # 头脑风暴记录
     ├── PRD.md                             # 产品需求文档
     ├── SPEC.md                            # 技术规范
-    ├── task/                              # 任务清单（多文件）
-    │   ├── task_<YYYY-MM-DD>_<seq>.md          # 活跃任务
-    │   └── done_task_<YYYY-MM-DD>_<seq>.md     # 已完成
+    ├── task/                              # 任务清单（按天单文件）
+    │   └── task_<YYYY-MM-DD>.md                # 当天任务（含未完成/已完成条目）
     └── issue/                             # 问题追踪
-        ├── issue_<date>_<seq>.md               # 未关闭
-        └── closed_issue_<date>_<seq>.md        # 已关闭
+        └── issue_<YYYY-MM-DD>.md               # 当天 issue（含未关闭/已关闭条目）
 ```
 
 ## 多分支模式
@@ -41,19 +39,16 @@
 
 ### Task 文件命名
 
-**格式**：`task_<YYYY-MM-DD>_<seq>.md`
+**格式**：`task_<YYYY-MM-DD>.md`
 
-- `YYYY-MM-DD`：创建日期
-- `seq`：当天序号（从 1 开始）
-
-**完成标记**：全部 checkbox 勾选后 `dow hooks post-write` 自动重命名为 `done_` 前缀
+- `YYYY-MM-DD`：创建日期；同一天多次 `dow task create` 追加到同一文件
+- 完成状态只由 checkbox 表达，文件名不随状态变化
 
 **示例**：
 ```
 task/
-├── task_2026-05-15_1.md                   # 活跃任务
-├── task_2026-05-16_1.md                   # 活跃任务
-└── done_task_2026-05-14_1.md              # 已完成
+├── task_2026-05-15.md                     # 5月15日的任务（混合状态）
+└── task_2026-05-16.md                     # 5月16日的任务
 ```
 
 ### Task 文件内容格式
@@ -67,9 +62,10 @@ task/
 `dow hooks context` 输出的 items 中嵌入 complexity 标记（如 `TASK-T002[M]: xxx`），用于指导 DEV 阶段选择执行模型：S→简单模型，M→正常或高级模型，L→高级模型。
 
 **完成规则**：
-- 文件内所有 checkbox 均为 `[x]` → `dow hooks post-write` 自动重命名为 `done_` 前缀
-- `/iterate` 时 `done_task_*.md` 和活跃 task 文件（`task_*.md`）写入 `.dev-doc/archive.db`
-- 写入 SQLite 后源 task 文件删除，历史任务通过 `dow archive tasks` 查询
+- 完成状态只由 checkbox 表达，文件不重命名
+- `/iterate` 时把已勾选条目写入 `.dev-doc/archive.db`，未勾选条目留在原文件；文件没有剩余条目时删除
+- audit 模式只归档已勾选条目，未勾选条目带入下一轮
+- 历史任务通过 `dow archive tasks` 查询
 
 ### Issue 文件命名
 
@@ -79,20 +75,18 @@ task/
 - `seq`：当天序号（从 1 开始，按 date 计数；一次 `dow issue create` 批量写入同一文件）
 - 每个 issue 条目持有 `type` 字段：`test` / `other` / `audit`（`test` 由 `dow test` 创建，`audit` 由审计创建，其余为 `other`）
 
-**关闭标记**：加 `closed_` 前缀
+**关闭状态**：只由条目 checkbox 表达，文件名不随状态变化
 
 **示例**：
 ```
 issue/
-├── issue_2026-05-14_1.md                   # 5月14日第 1 个文件（可含多个 issue）
-├── issue_2026-05-15_1.md                   # 5月15日创建
-├── closed_issue_2026-05-14_1.md            # 已关闭
-└── closed_issue_2026-05-15_1.md            # 已关闭
+├── issue_2026-05-14.md                     # 5月14日的 issue（可含多个，含已关闭条目）
+└── issue_2026-05-15.md                     # 5月15日创建
 ```
 
-**创建新 issue 文件**：通过 `dow issue create`（JSON 或参数形式）创建，格式可先用 `dow issue schema` 查询。输入统一使用嵌套 `files` 对象：CLI 传 `--file '{"modify":["src/a.rs"]}'`，stdin JSON 将其放在顶层 `files` 下；`create`、`modify` 至少一个必须包含非空路径。生成的 Markdown 仍保持现有 `files_modify`/`files_create` 字段。
+**创建新 issue**：通过 `dow issue create`（JSON 或参数形式）创建，同一天追加到当天文件，格式可先用 `dow issue schema` 查询。输入统一使用嵌套 `files` 对象：CLI 传 `--file '{"modify":["src/a.rs"]}'`，stdin JSON 将其放在顶层 `files` 下；`create`、`modify` 至少一个必须包含非空路径。生成的 Markdown 仍保持现有 `files_modify`/`files_create` 字段。
 
-**关闭 issue**：文件内所有 checkbox 勾选为 `[x]` 后，`dow hooks post-write` 自动重命名为 `closed_` 前缀。
+**关闭 issue**：将条目 checkbox 勾选为 `[x]`（`dow issue close` 或手动编辑），文件不重命名。
 
 ### Archive 存储
 
@@ -100,7 +94,7 @@ issue/
 
 - `version`：当前版本号，从 VERSION 文件读取
 - `topic`：由用户在 `/iterate` 时指定，简短描述本轮主题
-- 归档内容：done_task_*、task_*（活跃任务）、已关闭 issue、CHANGELOG.md、BRAINSTORM.md、PRD.md、SPEC.md
+- 归档内容：已勾选的 task 条目、已关闭 issue 条目、CHANGELOG.md、BRAINSTORM.md、PRD.md、SPEC.md
 - 写入 SQLite 后源 task、已关闭 issue、CHANGELOG 和阶段文档删除或重置
 - 未关闭 issue 留在当前 `issue/` 带入下一轮
 - 历史内容通过 `dow archive list/show/tasks/issues/doc/stats` 查询
@@ -172,8 +166,8 @@ DEV 阶段无活跃 task 且无 open issue 时，输出 `{blocked: true, reasons
 | BRAINSTORM.md | `/brainstorm` | brainstorm 过程中 | `dow iterate` 时归档 |
 | PRD.md | `/prd` | 用户反馈修改 | `dow iterate` 时归档 |
 | SPEC.md | `/spec` | 用户反馈修改 | `dow iterate` 时归档 |
-| task/*.md | `/task` | 开发中勾选、`dow hooks post-write` 自动重命名 | `dow iterate` 时归档 done_task_* 和 task_*（iterate 前阻断保证已全完成） |
-| issue/*.md | `dow test` `/issue` | 用户显式调用 `/fix` 后，使用 `dow issue update --fix` 记录修复，再用 `dow issue close` 完成验证、自动重命名并撤销 claim；禁止手动修改 checkbox 或文件名 | 已关闭的归档，未关闭的保留 |
+| task/*.md | `/task` | 开发中勾选（文件不重命名） | `dow iterate` 时仅归档已勾选条目；未勾选条目留在文件（iterate 前阻断保证全完成） |
+| issue/*.md | `dow test` `/issue` | 用户显式调用 `/fix` 后，使用 `dow issue update --fix` 记录修复，再用 `dow issue close` 勾选并撤销 claim；禁止手动修改 checkbox | 已勾选条目归档，未勾选条目保留 |
 
 ## 初始化
 

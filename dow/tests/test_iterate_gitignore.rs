@@ -21,7 +21,7 @@ fn setup_iterate_env(dir: &Path, gitignore_dev_doc: bool) {
     .unwrap();
     // 所有 task 标记完成以通过 iterate 检查
     fs::write(
-        doc.join("task/done_task_2026-07-14_1.md"),
+        doc.join("task/task_2026-07-14.md"),
         "---\ntitle: TASK - batch 2026-07-14\nnums: 1\n---\n\n- [x] TASK-T001: done\n  - type: feat\n  - priority: P1\n  - refs:\n  - files:\n      create: []\n      modify: []\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - ok\n",
     )
     .unwrap();
@@ -114,7 +114,9 @@ fn iterate_preview_includes_devdoc_when_not_gitignored() {
         stderr
     );
 
-    let json: serde_json::Value = serde_json::from_str(&stdout)
+    // save_changelog may print a line before JSON; extract the JSON object
+    let json_start = stdout.find('{').unwrap_or(0);
+    let json: serde_json::Value = serde_json::from_str(&stdout[json_start..])
         .unwrap_or_else(|e| panic!("JSON parse failed: {}; stdout={}", e, stdout));
     let archive_db = json["archive_db"].as_str().unwrap_or("");
     assert!(

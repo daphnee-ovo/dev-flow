@@ -62,7 +62,7 @@ dow iterate --topic <topic> --type <type> [--files f1 f2...] --confirm ITR-xxxxx
 Token from preview output, valid for 5 minutes. After confirmation executes in sequence:
 
 1. **preIterate CI** — if `.dev-doc/preIterate.ci` exists, execute its steps in order first; any step fails stops entire iterate, no archive, no commit, no tag, no bump
-2. **Archive** — parse task_*, done_task_*, closed_issue_*, PRD.md, SPEC.md, BRAINSTORM.md, CHANGELOG.md and write to `.dev-doc/archive.db` (SQLite), then delete the archived source files
+2. **Archive** — archive completed tasks and closed issues (unfinished work carries over to the next iteration) together with PRD, SPEC, BRAINSTORM, and CHANGELOG entries into the iteration archive
 3. **Reset CHANGELOG** — clear to `# Changelog\n`
 4. **git commit + tag** — `git add -u` + explicitly add specified files and archive.db, commit message format `<type>: Release v<version> <topic>`, CHANGELOG entries as commit body
 5. **bump version** — increment version number write to VERSION

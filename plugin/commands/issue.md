@@ -21,14 +21,8 @@ Ask user (can get from parameters):
 
 ### 2. Determine File
 
-Check if today's issue file already exists:
-
-```bash
-ls .dev-doc/<DOC_ROOT>/issue/issue_$(date +%F)_*.md 2>/dev/null
-```
-
-- If exists and file has reasonable issue count (<10) → append to existing file
-- Otherwise → create new file
+No manual file handling is needed: `dow issue create` records the issue in the
+current work set automatically.
 
 ### 3. Create Issue
 
@@ -67,17 +61,9 @@ Execute `dow issue schema` to get structured format definition.
 ### 5. Prompt Next Step
 
 ```
-[dev-flow] Issue created: .dev-doc/issue/<filename>
+[dev-flow] Issue created: <ISSUE-ID>
 To repair open issues, explicitly invoke /fix when ready.
 ```
-
-## Append to Existing File
-
-If appending to existing file:
-1. Read existing file's `nums` value
-2. New issue number is `I<nums+1>`
-3. Append checkbox item to file end
-4. Update `nums` in frontmatter
 
 ## Updating Issues
 

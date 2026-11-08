@@ -36,9 +36,9 @@ creation.
    dow issue close <ISSUE-ID>
    ```
 
-   `dow issue close` checks the issue, renames a fully closed issue file, and
-   revokes its claim. Do not edit the issue checkbox or rename issue files
-   manually. If update or close fails, do not report the issue as fixed.
+   `dow issue close` verifies the issue, marks it closed, and revokes its
+   claim. Change issue state only through `dow` commands. If update or close
+   fails, do not report the issue as fixed.
 
 6. Leave unfixable issues open. Report the reason, verification performed,
    and the suggested next step.

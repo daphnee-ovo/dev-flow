@@ -27,7 +27,7 @@ fn task_dir(dir: &Path) -> PathBuf {
 
 fn write_task(dir: &Path, test_files: &[&str]) {
     fs::write(
-        task_dir(dir).join("task_2026-10-17_1.md"),
+        task_dir(dir).join("task_2026-10-17.md"),
         format!(
             "---\ntitle: TASK - verbose\nnums: 1\n---\n\n{}",
             task_entry("TASK-T001", "Verbose task", test_files)
@@ -83,7 +83,7 @@ fn task_done_verbose_streams_success_output_and_completion_status() {
     assert!(!stdout.contains("Command:"));
     assert!(!stdout.contains("[dev-flow] Shell tests/pass.sh stdout:"));
     assert!(
-        fs::read_to_string(task_dir(dir.path()).join("done_task_2026-10-17_1.md"))
+        fs::read_to_string(task_dir(dir.path()).join("task_2026-10-17.md"))
             .unwrap()
             .contains("- [x] TASK-T001:")
     );
@@ -111,7 +111,7 @@ fn task_done_verbose_streams_failure_and_reports_task_not_completed() {
         .lines()
         .any(|line| line == "[dev-flow] TASK-T001 failed"));
     assert!(
-        fs::read_to_string(task_dir(dir.path()).join("task_2026-10-17_1.md"))
+        fs::read_to_string(task_dir(dir.path()).join("task_2026-10-17.md"))
             .unwrap()
             .contains("- [ ] TASK-T001:")
     );
@@ -141,7 +141,7 @@ fn task_done_verbose_aggregates_multiple_task_ids() {
         task_entry("TASK-T002", "Second task", &["tests/fail.sh"])
     );
     fs::write(
-        task_dir(dir.path()).join("task_2026-10-17_1.md"),
+        task_dir(dir.path()).join("task_2026-10-17.md"),
         task_content,
     )
     .unwrap();

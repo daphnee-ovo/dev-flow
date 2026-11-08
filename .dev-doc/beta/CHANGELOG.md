@@ -20,3 +20,5 @@
 - 19:17 feat: add doctor --global and make cross-version migration global-only
 - 19:46 fix: fix field order in dow show task output
 - 22:12 update dev-flow docs
+- 22:20 feat: replace issue source with per-issue type
+- 22:38 refactor: Switch task/issue filename validation to per-day files

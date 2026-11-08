@@ -1,3 +1,10 @@
+// FrameworkTree
+// renumber.rs
+// ├── struct RenumberResult
+// ├── renumber()
+// ├── struct ItemEntry
+// └── find_date_in_name()
+
 // dow/src/core/
 // ├── renumber.rs  -- Shared task/issue ID renumber utility
 //
@@ -29,15 +36,14 @@ pub fn renumber(dir: &Path, kind: ItemKind) -> Result<RenumberResult, String> {
         return Ok(RenumberResult { changed: 0, renames: vec![] });
     }
 
-    let (done_prefix, pending_prefix, id_prefix) = match kind {
-        ItemKind::Task => ("done_task_", "task_", "TASK-T"),
-        ItemKind::Issue => ("closed_issue_", "issue_", "ISSUE-I"),
+    let (file_prefix, id_prefix) = match kind {
+        ItemKind::Task => ("task_", "TASK-T"),
+        ItemKind::Issue => ("issue_", "ISSUE-I"),
     };
 
     struct ItemEntry {
         file_path: std::path::PathBuf,
         file_date: String,
-        file_seq: u32,
         line_idx: usize,
         current_num: u32,
     }
@@ -56,11 +62,11 @@ pub fn renumber(dir: &Path, kind: ItemKind) -> Result<RenumberResult, String> {
         if !name.ends_with(".md") {
             continue;
         }
-        if !name.starts_with(done_prefix) && !name.starts_with(pending_prefix) {
+        if !name.starts_with(file_prefix) {
             continue;
         }
 
-        let (date, seq) = extract_file_date_seq(&name);
+        let date = find_date_in_name(name.trim_end_matches(".md")).unwrap_or_default();
 
         let content = match fs::read_to_string(entry.path()) {
             Ok(c) => c,
@@ -80,7 +86,6 @@ pub fn renumber(dir: &Path, kind: ItemKind) -> Result<RenumberResult, String> {
                     items.push(ItemEntry {
                         file_path: entry.path(),
                         file_date: date.clone(),
-                        file_seq: seq,
                         line_idx,
                         current_num: num,
                     });
@@ -106,11 +111,11 @@ pub fn renumber(dir: &Path, kind: ItemKind) -> Result<RenumberResult, String> {
         }
     }
 
-    // Sort by file date, file seq, line index (determines canonical order)
+    // Sort by file date, file name, line index (determines canonical order)
     items.sort_by(|a, b| {
         a.file_date
             .cmp(&b.file_date)
-            .then(a.file_seq.cmp(&b.file_seq))
+            .then_with(|| a.file_path.cmp(&b.file_path))
             .then(a.line_idx.cmp(&b.line_idx))
     });
 
@@ -164,18 +169,6 @@ pub fn renumber(dir: &Path, kind: ItemKind) -> Result<RenumberResult, String> {
     global_renames.dedup();
 
     Ok(RenumberResult { changed: total_changed, renames: global_renames })
-}
-
-/// Extract (date, seq) from a task/issue filename.
-fn extract_file_date_seq(name: &str) -> (String, u32) {
-    let stem = name.trim_end_matches(".md");
-    let date = find_date_in_name(stem).unwrap_or_default();
-    let seq = stem
-        .rsplit('_')
-        .next()
-        .and_then(|s| s.parse::<u32>().ok())
-        .unwrap_or(0);
-    (date, seq)
 }
 
 fn find_date_in_name(name: &str) -> Option<String> {

@@ -22,12 +22,14 @@
 // ├── run_auto_fix()
 // ├── fix_issue_file()
 // ├── fix_task_file()
-// ├── migrate_issue_files_to_per_item_type()
+// ├── migrate_legacy_files()
+// ├── migrate_legacy_dir()
+// ├── frontmatter_title()
+// ├── content_body()
+// ├── find_date_in_name()
 // ├── extract_frontmatter_source()
 // ├── strip_frontmatter_source()
 // ├── insert_item_types()
-// ├── fix_issue_rename()
-// ├── fix_task_rename()
 // ├── insert_fm_field()
 // └── print_human()
 
@@ -46,6 +48,7 @@
 
 use crate::cli::DoctorArgs;
 use crate::core::{doc_root, doc_validator, yaml};
+use crate::core::item_id::ItemKind;
 use crate::error::DowError;
 use crate::output;
 use serde::Serialize;
@@ -691,12 +694,15 @@ fn run_auto_fix(doc_root: &Path, global: bool) -> (Vec<String>, Vec<String>) {
 
     // Fix issue files
     let issue_dir = doc_root.join("issue");
+    let task_dir = doc_root.join("task");
+
+    // Cross-version migration runs only with --global, so every branch is
+    // adapted together. Legacy per-batch files are merged into per-day files
+    // before individual files are validated.
     if global {
-        // Migrate legacy file-level `source` to per-issue `type` before
-        // validating individual files, so old files are not reported as
-        // missing the new field.
-        migrate_issue_files_to_per_item_type(&issue_dir, &mut fixed, &mut unfixable);
+        migrate_legacy_files(&issue_dir, &task_dir, &mut fixed, &mut unfixable);
     }
+
     if issue_dir.is_dir() {
         if let Ok(entries) = fs::read_dir(&issue_dir) {
             for entry in entries.flatten() {
@@ -713,7 +719,6 @@ fn run_auto_fix(doc_root: &Path, global: bool) -> (Vec<String>, Vec<String>) {
     }
 
     // Fix task files
-    let task_dir = doc_root.join("task");
     if task_dir.is_dir() {
         if let Ok(entries) = fs::read_dir(&task_dir) {
             for entry in entries.flatten() {
@@ -728,12 +733,6 @@ fn run_auto_fix(doc_root: &Path, global: bool) -> (Vec<String>, Vec<String>) {
             }
         }
     }
-
-    // Fix issue state consistency: add closed_ prefix to fully checked issue files
-    fix_issue_rename(&issue_dir, &mut fixed);
-
-    // Fix task state consistency: add done_ prefix to fully checked task files
-    fix_task_rename(&task_dir, &mut fixed);
 
     // Fix task global sequence conflicts: renumber by file date
     if let Ok(result) =
@@ -799,6 +798,20 @@ fn run_auto_fix(doc_root: &Path, global: bool) -> (Vec<String>, Vec<String>) {
                 Ok(true) => fixed.push("archive.db: renamed files_test column to test".to_string()),
                 Ok(false) => {}
                 Err(error) => unfixable.push(format!("archive.db: migration failed - {}", error)),
+            }
+
+            match crate::core::archive_db::open_or_create(&archive_base)
+                .and_then(|conn| crate::core::archive_db::migrate_source_file_names(&conn))
+            {
+                Ok(count) if count > 0 => fixed.push(format!(
+                    "archive.db: normalized {} source_file value(s) to per-day names",
+                    count
+                )),
+                Ok(_) => {}
+                Err(error) => unfixable.push(format!(
+                    "archive.db: source_file migration failed - {}",
+                    error
+                )),
             }
         }
     }
@@ -937,99 +950,206 @@ fn fix_task_file(path: &Path) -> (Vec<String>, Vec<String>) {
     (fixed, unfixable)
 }
 
-/// Migrate legacy issue files to the per-issue `type` layout:
-/// inject `- type: <source>` into items that lack it, drop the frontmatter
-/// `source` field, and rename `issue_<source>_<date>_<seq>.md` to
-/// `issue_<date>_<seq>.md`.
-fn migrate_issue_files_to_per_item_type(
+/// Merge legacy per-batch issue/task files (with source/seq and
+/// closed_/done_ segments) into per-day files and migrate issue items to a
+/// per-item `type` field.
+fn migrate_legacy_files(
     issue_dir: &Path,
+    task_dir: &Path,
     fixed: &mut Vec<String>,
     unfixable: &mut Vec<String>,
 ) {
-    if !issue_dir.is_dir() {
+    migrate_legacy_dir(issue_dir, ItemKind::Issue, fixed, unfixable);
+    migrate_legacy_dir(task_dir, ItemKind::Task, fixed, unfixable);
+}
+
+fn migrate_legacy_dir(
+    dir: &Path,
+    kind: ItemKind,
+    fixed: &mut Vec<String>,
+    unfixable: &mut Vec<String>,
+) {
+    if !dir.is_dir() {
         return;
     }
-    let entries: Vec<_> = match fs::read_dir(issue_dir) {
-        Ok(e) => e.flatten().collect(),
+    let prefix = match kind {
+        ItemKind::Issue => "issue_",
+        ItemKind::Task => "task_",
+    };
+
+    let mut entries: Vec<_> = match fs::read_dir(dir) {
+        Ok(entries) => entries.flatten().collect(),
         Err(_) => return,
     };
+    entries.sort_by_key(|entry| entry.file_name());
+
+    let mut groups: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
     for entry in entries {
         let name = entry.file_name().to_string_lossy().to_string();
-        let (prefix, rest) = if name.starts_with("closed_issue_") && name.ends_with(".md") {
-            (
-                "closed_issue_",
-                &name["closed_issue_".len()..name.len() - 3],
-            )
-        } else if name.starts_with("issue_") && name.ends_with(".md") {
-            ("issue_", &name["issue_".len()..name.len() - 3])
-        } else {
-            continue;
-        };
-
-        let content = match fs::read_to_string(entry.path()) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-
-        // Legacy source: frontmatter value, else the filename segment when the
-        // filename still carries `<source>_<date>_<seq>`.
-        let frontmatter_source = extract_frontmatter_source(&content);
-        let filename_source = rest
-            .split('_')
-            .next()
-            .filter(|part| !part.contains('-'))
-            .map(str::to_string);
-        let source = frontmatter_source.clone().or(filename_source);
-        let Some(source) = source else {
-            continue;
-        };
-
-        let mut migrated = content.clone();
-        if frontmatter_source.is_some() {
-            migrated = strip_frontmatter_source(&migrated);
-        }
-        let (with_types, inserted) = insert_item_types(&migrated, &source);
-        migrated = with_types;
-
-        let mut new_name = name.clone();
-        if let Some(after) = rest.strip_prefix(&format!("{}_", source)) {
-            new_name = format!("{}{}.md", prefix, after);
-        }
-
-        if migrated == content && new_name == name {
+        if !name.ends_with(".md") {
             continue;
         }
-
-        if migrated != content {
-            if let Err(error) = fs::write(entry.path(), &migrated) {
-                unfixable.push(format!("{}: write failed - {}", name, error));
-                continue;
-            }
+        let rest = match kind {
+            ItemKind::Issue => name
+                .strip_prefix("closed_issue_")
+                .or_else(|| name.strip_prefix("issue_")),
+            ItemKind::Task => name
+                .strip_prefix("done_task_")
+                .or_else(|| name.strip_prefix("task_")),
+        };
+        let Some(rest) = rest else {
+            continue;
+        };
+        let Some(date) = find_date_in_name(rest.trim_end_matches(".md")) else {
+            continue;
+        };
+        if let Ok(content) = fs::read_to_string(entry.path()) {
+            groups.entry(date).or_default().push((name, content));
         }
-
-        let mut message = format!("{}: migrated to per-issue type", name);
-        if inserted > 0 {
-            message.push_str(&format!(" (added type to {} item(s))", inserted));
-        }
-
-        if new_name != name {
-            let new_path = issue_dir.join(&new_name);
-            if new_path.exists() {
-                unfixable.push(format!(
-                    "{}: cannot rename to {}, target already exists",
-                    name, new_name
-                ));
-                fixed.push(message);
-                continue;
-            }
-            if let Err(error) = fs::rename(entry.path(), &new_path) {
-                unfixable.push(format!("{}: rename failed - {}", name, error));
-                continue;
-            }
-            message.push_str(&format!(", renamed to {}", new_name));
-        }
-        fixed.push(message);
     }
+
+    for (date, files) in groups {
+        let target_name = format!("{}{}.md", prefix, date);
+        let target_path = dir.join(&target_name);
+        let mut title: Option<String> = None;
+        let mut bodies: Vec<String> = Vec::new();
+        let mut legacy_names: Vec<String> = Vec::new();
+        let mut changed = false;
+
+        for (name, mut content) in files {
+            let is_target = name == target_name;
+            if kind == ItemKind::Issue {
+                if let Some(source) = extract_frontmatter_source(&content) {
+                    content = strip_frontmatter_source(&content);
+                    content = insert_item_types(&content, &source).0;
+                    changed = true;
+                } else {
+                    let (with_types, inserted) = insert_item_types(&content, "other");
+                    if inserted > 0 {
+                        content = with_types;
+                        changed = true;
+                    }
+                }
+            }
+            if kind == ItemKind::Task && title.is_none() {
+                title = frontmatter_title(&content);
+            }
+            if !is_target {
+                legacy_names.push(name.clone());
+                changed = true;
+            }
+            bodies.push(content_body(&content));
+        }
+
+        if !changed {
+            continue;
+        }
+
+        let body = bodies
+            .into_iter()
+            .filter(|body| !body.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let item_count = body.lines().filter(|line| line.starts_with("- [")).count();
+        let new_content = match kind {
+            ItemKind::Issue => format!("---\nnums: {}\n---\n\n{}\n", item_count, body),
+            ItemKind::Task => format!(
+                "---\ntitle: {}\nnums: {}\n---\n\n{}\n",
+                title.unwrap_or_else(|| format!("TASK - batch {}", date)),
+                item_count,
+                body
+            ),
+        };
+
+        if let Err(error) = fs::write(&target_path, &new_content) {
+            unfixable.push(format!("{}: write failed - {}", target_name, error));
+            continue;
+        }
+        let mut removed = 0;
+        for name in &legacy_names {
+            if name == &target_name {
+                continue;
+            }
+            match fs::remove_file(dir.join(name)) {
+                Ok(()) => removed += 1,
+                Err(error) => unfixable.push(format!("{}: delete failed - {}", name, error)),
+            }
+        }
+        fixed.push(format!(
+            "{}: merged {} legacy file(s) into the per-day file",
+            target_name, removed
+        ));
+    }
+}
+
+fn frontmatter_title(content: &str) -> Option<String> {
+    let mut in_frontmatter = false;
+    for line in content.lines() {
+        if line.trim() == "---" {
+            if !in_frontmatter {
+                in_frontmatter = true;
+            } else {
+                break;
+            }
+            continue;
+        }
+        if in_frontmatter {
+            if let Some(rest) = line.strip_prefix("title:") {
+                let value = rest.trim();
+                if !value.is_empty() {
+                    return Some(value.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Return the Markdown body after the frontmatter block.
+fn content_body(content: &str) -> String {
+    if !content.starts_with("---") {
+        return content.trim_end().to_string();
+    }
+    let mut lines = content.lines();
+    // Skip the opening delimiter.
+    lines.next();
+    let mut body = Vec::new();
+    let mut closed = false;
+    for line in lines {
+        if !closed {
+            if line.trim() == "---" {
+                closed = true;
+            }
+            continue;
+        }
+        body.push(line);
+    }
+    if !closed {
+        return content.trim_end().to_string();
+    }
+    while body.first().is_some_and(|line| line.trim().is_empty()) {
+        body.remove(0);
+    }
+    body.join("\n").trim_end().to_string()
+}
+
+/// Find the first `YYYY-MM-DD` date inside a file name.
+fn find_date_in_name(name: &str) -> Option<String> {
+    if !name.is_ascii() {
+        return None;
+    }
+    for index in 0..=name.len().saturating_sub(10) {
+        let candidate = &name[index..index + 10];
+        if candidate.as_bytes()[4] == b'-'
+            && candidate.as_bytes()[7] == b'-'
+            && candidate.chars().enumerate().all(|(offset, ch)| {
+                matches!(offset, 4 | 7) || ch.is_ascii_digit()
+            })
+        {
+            return Some(candidate.to_string());
+        }
+    }
+    None
 }
 
 fn extract_frontmatter_source(content: &str) -> Option<String> {
@@ -1120,79 +1240,6 @@ fn insert_item_types(content: &str, issue_type: &str) -> (String, usize) {
         result.push('\n');
     }
     (result, inserted)
-}
-
-fn fix_issue_rename(issue_dir: &Path, fixed: &mut Vec<String>) {
-    if !issue_dir.is_dir() {
-        return;
-    }
-    let entries: Vec<_> = match fs::read_dir(issue_dir) {
-        Ok(e) => e.flatten().collect(),
-        Err(_) => return,
-    };
-    for entry in entries {
-        let name = entry.file_name().to_string_lossy().to_string();
-        if !name.starts_with("issue_") || !name.ends_with(".md") {
-            continue;
-        }
-        let content = match fs::read_to_string(entry.path()) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let total = content.lines().filter(|l| l.starts_with("- [")).count();
-        let done = content.lines().filter(|l| l.starts_with("- [x]")).count();
-        if total > 0 && total == done {
-            let new_name = format!("closed_{}", name);
-            let new_path = issue_dir.join(&new_name);
-            if !new_path.exists() {
-                if let Err(e) = fs::rename(entry.path(), &new_path) {
-                    eprintln!(
-                        "[dow doctor] warning: failed to rename {} -> {}: {}",
-                        name, new_name, e
-                    );
-                } else {
-                    fixed.push(format!("{}: renamed to {}", name, new_name));
-                }
-            }
-        }
-    }
-}
-
-/// Rename task files with all items checked to done_ prefix
-fn fix_task_rename(task_dir: &Path, fixed: &mut Vec<String>) {
-    if !task_dir.is_dir() {
-        return;
-    }
-    let entries: Vec<_> = match fs::read_dir(task_dir) {
-        Ok(e) => e.flatten().collect(),
-        Err(_) => return,
-    };
-    for entry in entries {
-        let name = entry.file_name().to_string_lossy().to_string();
-        if !name.starts_with("task_") || !name.ends_with(".md") {
-            continue;
-        }
-        let content = match fs::read_to_string(entry.path()) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-        let total = content.lines().filter(|l| l.starts_with("- [")).count();
-        let done = content.lines().filter(|l| l.starts_with("- [x]")).count();
-        if total > 0 && total == done {
-            let new_name = format!("done_{}", name);
-            let new_path = task_dir.join(&new_name);
-            if !new_path.exists() {
-                if let Err(e) = fs::rename(entry.path(), &new_path) {
-                    eprintln!(
-                        "[dow doctor] warning: failed to rename {} -> {}: {}",
-                        name, new_name, e
-                    );
-                } else {
-                    fixed.push(format!("{}: renamed to {}", name, new_name));
-                }
-            }
-        }
-    }
 }
 
 // ══════════════════════════════════════════════════════════════════════════════

@@ -449,6 +449,62 @@ fn test_task_create_increments_id() {
 }
 
 #[test]
+fn test_task_create_appends_to_today_file() {
+    let dir = create_test_dir();
+    setup_env(&dir);
+
+    for title in ["First task", "Second task"] {
+        let output = Command::new(dow_cmd())
+            .args([
+                "task",
+                "create",
+                "--title",
+                title,
+                "--task-type",
+                "feat",
+                "--priority",
+                "P1",
+                "--refs",
+                "",
+                "--files",
+                r#"{"modify":["src/a.rs"]}"#,
+                "--depends-on",
+                "",
+                "--complexity",
+                "S",
+                "--done-when",
+                "done",
+            ])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let branch = default_branch(&dir);
+    let task_dir = dir.join(".dev-doc").join(&branch).join("task");
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let expected = task_dir.join(format!("task_{}.md", today));
+    assert!(expected.exists(), "expected {}", expected.display());
+
+    let files: Vec<_> = fs::read_dir(&task_dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("task_"))
+        .collect();
+    assert_eq!(files.len(), 1, "one per-day task file");
+
+    let content = fs::read_to_string(&expected).unwrap();
+    assert!(content.contains("nums: 2"), "content: {}", content);
+    assert!(content.contains("TASK-T001: First task"));
+    assert!(content.contains("TASK-T002: Second task"));
+}
+
+#[test]
 fn test_task_create_rejects_xl_complexity() {
     let dir = create_test_dir();
     setup_env(&dir);
@@ -900,14 +956,14 @@ fn test_task_done_marks_complete() {
 }
 
 #[test]
-fn test_task_done_renames_when_all_done() {
+fn test_task_done_keeps_file_name_when_all_done() {
     let dir = create_test_dir();
     setup_env(&dir);
 
     let branch = default_branch(&dir);
     let task_dir = dir.join(".dev-doc").join(&branch).join("task");
     fs::write(
-        task_dir.join("task_2026-06-25_1.md"),
+        task_dir.join("task_2026-06-25.md"),
         "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: Only task\n  - type: feat\n  - priority: P0\n",
     )
     .unwrap();
@@ -920,12 +976,11 @@ fn test_task_done_renames_when_all_done() {
 
     assert!(output.status.success());
 
-    // Original file should not exist
-    assert!(!task_dir.join("task_2026-06-25_1.md").exists());
-    // done_ prefixed file should exist
-    assert!(task_dir.join("done_task_2026-06-25_1.md").exists());
+    // The file keeps its name; state lives in the checkbox
+    assert!(task_dir.join("task_2026-06-25.md").exists());
+    assert!(!task_dir.join("done_task_2026-06-25.md").exists());
 
-    let content = fs::read_to_string(task_dir.join("done_task_2026-06-25_1.md")).unwrap();
+    let content = fs::read_to_string(task_dir.join("task_2026-06-25.md")).unwrap();
     assert!(content.contains("- [x] TASK-T001:"));
 }
 

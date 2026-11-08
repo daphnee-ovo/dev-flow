@@ -10,6 +10,8 @@
 // ├── insert_doc()
 // ├── has_legacy_test_column()
 // ├── migrate_test_column()
+// ├── migrate_source_file_names()
+// ├── normalize_source_file_name()
 // ├── insert_task()
 // ├── insert_issue()
 // ├── insert_changelog()
@@ -343,6 +345,68 @@ pub fn migrate_test_column(conn: &Connection) -> Result<bool, DowError> {
     conn.execute_batch("ALTER TABLE tasks RENAME COLUMN files_test TO test;")
         .map_err(|e| DowError::new(e.to_string(), 1))?;
     Ok(true)
+}
+
+/// Normalize archived `source_file` values for the per-day layout:
+/// `closed_issue_<source>_<date>_<seq>.md` → `issue_<date>.md` and
+/// `done_task_<date>_<seq>.md` → `task_<date>.md`. Returns the number of rows
+/// updated.
+pub fn migrate_source_file_names(conn: &Connection) -> Result<u32, DowError> {
+    let mut changed = 0u32;
+    for (table, prefix) in [("tasks", "task"), ("issues", "issue")] {
+        let mut stmt = conn
+            .prepare(&format!("SELECT DISTINCT source_file FROM {}", table))
+            .map_err(|e| DowError::new(e.to_string(), 1))?;
+        let files: Vec<String> = stmt
+            .query_map([], |row| row.get(0))
+            .map_err(|e| DowError::new(e.to_string(), 1))?
+            .filter_map(|row| row.ok())
+            .collect();
+        drop(stmt);
+
+        for file in files {
+            let Some(normalized) = normalize_source_file_name(&file, prefix) else {
+                continue;
+            };
+            if normalized == file {
+                continue;
+            }
+            let rows = conn
+                .execute(
+                    &format!("UPDATE {} SET source_file = ?1 WHERE source_file = ?2", table),
+                    params![normalized, file],
+                )
+                .map_err(|e| DowError::new(e.to_string(), 1))?;
+            changed += rows as u32;
+        }
+    }
+    Ok(changed)
+}
+
+fn normalize_source_file_name(name: &str, prefix: &str) -> Option<String> {
+    let stem = name.strip_suffix(".md")?;
+    let stem = stem
+        .strip_prefix("closed_")
+        .or_else(|| stem.strip_prefix("done_"))
+        .unwrap_or(stem);
+    let rest = stem.strip_prefix(&format!("{}_", prefix))?;
+    if !rest.is_ascii() {
+        return None;
+    }
+    for index in 0..=rest.len().saturating_sub(10) {
+        let candidate = &rest[index..index + 10];
+        let bytes = candidate.as_bytes();
+        let is_date = bytes[4] == b'-'
+            && bytes[7] == b'-'
+            && candidate
+                .chars()
+                .enumerate()
+                .all(|(offset, ch)| matches!(offset, 4 | 7) || ch.is_ascii_digit());
+        if is_date {
+            return Some(format!("{}_{}.md", prefix, candidate));
+        }
+    }
+    None
 }
 
 pub fn insert_task(conn: &Connection, version: &str, task: &TaskRecord) -> Result<(), DowError> {

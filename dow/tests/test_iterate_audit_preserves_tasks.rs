@@ -25,14 +25,14 @@ fn setup_audit_iterate_env(dir: &Path) {
 
     // One completed task file
     fs::write(
-        doc.join("task/done_task_2026-07-23_1.md"),
-        "---\ntitle: TASK - batch 2026-07-23\nnums: 1\n---\n\n- [x] TASK-T001: completed task\n  - type: feat\n  - priority: P1\n  - refs:\n  - files:\n      create: []\n      modify: []\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - ok\n",
+        doc.join("task/task_2026-07-22.md"),
+        "---\ntitle: TASK - batch 2026-07-22\nnums: 1\n---\n\n- [x] TASK-T001: completed task\n  - type: feat\n  - priority: P1\n  - refs:\n  - files:\n      create: []\n      modify: []\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - ok\n",
     )
     .unwrap();
 
     // One incomplete task file — should be preserved in audit mode
     fs::write(
-        doc.join("task/task_2026-07-23_2.md"),
+        doc.join("task/task_2026-07-23.md"),
         "---\ntitle: TASK - batch 2026-07-23 second\nnums: 1\n---\n\n- [ ] TASK-T002: incomplete task\n  - type: feat\n  - priority: P1\n  - refs:\n  - files:\n      create: []\n      modify: []\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - pending\n",
     )
     .unwrap();
@@ -112,15 +112,94 @@ fn audit_iterate_preserves_incomplete_task_files() {
 
     // Completed task file should be deleted (archived)
     assert!(
-        !doc.join("task/done_task_2026-07-23_1.md").exists(),
-        "done_task file should have been archived and deleted"
+        !doc.join("task/task_2026-07-22.md").exists(),
+        "fully checked task file should have been archived and deleted"
     );
 
     // Incomplete task file should still exist
     assert!(
-        doc.join("task/task_2026-07-23_2.md").exists(),
+        doc.join("task/task_2026-07-23.md").exists(),
         "incomplete task_* file should be preserved in audit mode"
     );
+}
+
+#[test]
+fn iterate_archives_checked_issues_and_keeps_open_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    common::git_init_with_commit(dir.path());
+
+    let branch = common::default_branch(dir.path());
+    let doc = dir.path().join(".dev-doc").join(&branch);
+    fs::create_dir_all(doc.join("task")).unwrap();
+    fs::create_dir_all(doc.join("issue")).unwrap();
+
+    fs::write(
+        doc.join("STATUS.yaml"),
+        "name: test\nphase: DEV\nmode: audit/fast\nupdated: 2026-07-23 10:00\nstarted: 2026-07-23 09:00\n",
+    )
+    .unwrap();
+
+    fs::write(
+        doc.join("issue/issue_2026-07-23.md"),
+        "---\nnums: 2\n---\n\n- [x] ISSUE-I001：fixed\n  - type: test\n  - severity: P1\n  - location：a.rs:1\n  - description：d\n  - fix：patched\n- [ ] ISSUE-I002：open\n  - type: test\n  - severity: P2\n  - location：b.rs:2\n  - description：d\n  - fix：\n",
+    )
+    .unwrap();
+
+    fs::write(doc.join("CHANGELOG.md"), "# Changelog\n- audit iteration\n").unwrap();
+    fs::write(dir.path().join("VERSION"), format!("({})0.1.0\n", branch)).unwrap();
+    fs::write(dir.path().join(".gitignore"), "tmp/\n").unwrap();
+
+    Command::new("git")
+        .args(["add", "-A"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    Command::new("git")
+        .args(["commit", "-m", "setup"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+
+    let preview = run_dow(
+        dir.path(),
+        &["iterate", "--topic", "issue-archive", "--type", "feat"],
+    );
+    assert!(
+        preview.status.success(),
+        "preview failed: {}",
+        String::from_utf8_lossy(&preview.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&preview.stdout);
+    let json_start = stdout.find('{').expect("no JSON in stdout");
+    let json: serde_json::Value = serde_json::from_str(&stdout[json_start..]).unwrap();
+    let token = json["token"].as_str().unwrap().to_string();
+
+    let confirm = run_dow(
+        dir.path(),
+        &[
+            "iterate",
+            "--topic",
+            "issue-archive",
+            "--type",
+            "feat",
+            "--confirm",
+            &token,
+        ],
+    );
+    assert!(
+        confirm.status.success(),
+        "confirm failed: {}",
+        String::from_utf8_lossy(&confirm.stderr)
+    );
+
+    let issue_path = doc.join("issue/issue_2026-07-23.md");
+    assert!(issue_path.exists(), "file with open items must stay");
+
+    let content = fs::read_to_string(&issue_path).unwrap();
+    assert!(!content.contains("ISSUE-I001"), "content: {}", content);
+    assert!(content.contains("ISSUE-I002"), "content: {}", content);
+    assert!(content.contains("nums: 1"), "content: {}", content);
+    assert!(!content.contains("- [x]"), "content: {}", content);
 }
 
 #[test]
@@ -140,10 +219,10 @@ fn normal_mode_iterate_archives_all_task_files() {
     )
     .unwrap();
 
-    // All tasks marked done (in a done_task file)
+    // All tasks marked done
     fs::write(
-        doc.join("task/done_task_2026-07-23_1.md"),
-        "---\ntitle: TASK - batch 2026-07-23\nnums: 1\n---\n\n- [x] TASK-T001: done\n  - type: feat\n  - priority: P1\n  - refs:\n  - files:\n      create: []\n      modify: []\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - ok\n",
+        doc.join("task/task_2026-07-22.md"),
+        "---\ntitle: TASK - batch 2026-07-22\nnums: 1\n---\n\n- [x] TASK-T001: done\n  - type: feat\n  - priority: P1\n  - refs:\n  - files:\n      create: []\n      modify: []\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - ok\n",
     )
     .unwrap();
 
@@ -199,7 +278,7 @@ fn normal_mode_iterate_archives_all_task_files() {
 
     // All task files should be archived and deleted in normal mode
     assert!(
-        !doc.join("task/done_task_2026-07-23_1.md").exists(),
-        "done_task file should have been archived and deleted in normal mode"
+        !doc.join("task/task_2026-07-22.md").exists(),
+        "fully checked task file should have been archived and deleted in normal mode"
     );
 }

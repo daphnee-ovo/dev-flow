@@ -28,7 +28,7 @@ fn add_legacy_branch(doc: &Path, branch: &str) {
     .unwrap();
     fs::write(root.join("CHANGELOG.md"), "# Changelog\n").unwrap();
     fs::write(
-        root.join("task/task_2026-07-12_1.md"),
+        root.join("task/task_2026-07-12.md"),
         "---\ntitle: TASK - other branch\nnums: 1\n---\n\n- [ ] TASK-T001: other branch\n  - type: feat\n  - priority: P1\n  - refs: user-request\n  - files:\n      create: []\n      modify: [src/lib.rs]\n      test: [tests/a.rs]\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - migrated\n",
     )
     .unwrap();
@@ -44,7 +44,7 @@ fn run_dow(dir: &Path, args: &[&str]) -> std::process::Output {
 
 fn write_legacy_task(doc: &Path) {
     fs::write(
-        doc.join("task/task_2026-07-12_1.md"),
+        doc.join("task/task_2026-07-12.md"),
         "---\ntitle: TASK - legacy\nnums: 1\n---\n\n- [ ] TASK-T001: legacy scope\n  - type: feat\n  - priority: P1\n  - refs: user-request\n  - files:\n      create: []\n      modify: [src/lib.rs]\n      test: [tests/a.rs, bash tests/run.sh]\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - legacy migrated\n",
     )
     .unwrap();
@@ -52,7 +52,7 @@ fn write_legacy_task(doc: &Path) {
 
 fn write_current_task(doc: &Path) {
     fs::write(
-        doc.join("task/task_2026-07-12_1.md"),
+        doc.join("task/task_2026-07-12.md"),
         "---\ntitle: TASK - current\nnums: 1\n---\n\n- [ ] TASK-T001: current scope\n  - type: feat\n  - priority: P1\n  - refs: user-request\n  - files:\n      create: []\n      modify: [src/lib.rs]\n  - test:\n      - tests/a.rs\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - current layout\n",
     )
     .unwrap();
@@ -86,7 +86,7 @@ fn doctor_warns_on_legacy_files_test_layout() {
     );
 
     // Checking must not rewrite the file.
-    let content = fs::read_to_string(doc.join("task/task_2026-07-12_1.md")).unwrap();
+    let content = fs::read_to_string(doc.join("task/task_2026-07-12.md")).unwrap();
     assert!(content.contains("      test: [tests/a.rs, bash tests/run.sh]"));
 }
 
@@ -99,7 +99,7 @@ fn doctor_fix_migrates_legacy_files_test_to_top_level_block() {
     // Migration is global-only: a plain --fix leaves the legacy layout alone.
     let plain = run_dow(dir.path(), &["doctor", "--fix"]);
     assert!(plain.status.success());
-    let content = fs::read_to_string(doc.join("task/task_2026-07-12_1.md")).unwrap();
+    let content = fs::read_to_string(doc.join("task/task_2026-07-12.md")).unwrap();
     assert!(content.contains("      test: [tests/a.rs, bash tests/run.sh]"));
 
     let output = run_dow(dir.path(), &["doctor", "--fix", "--global"]);
@@ -120,7 +120,7 @@ fn doctor_fix_migrates_legacy_files_test_to_top_level_block() {
         warnings(&result)
     );
 
-    let content = fs::read_to_string(doc.join("task/task_2026-07-12_1.md")).unwrap();
+    let content = fs::read_to_string(doc.join("task/task_2026-07-12.md")).unwrap();
     assert!(!content.contains("      test: ["), "content:\n{}", content);
     assert!(content.contains("  - test:\n"), "content:\n{}", content);
     assert!(content.contains("      - tests/a.rs"));
@@ -266,7 +266,7 @@ fn doctor_global_detects_and_fixes_other_branches() {
     add_legacy_branch(&doc, "other-branch");
     let other_task = dir
         .path()
-        .join(".dev-doc/other-branch/task/task_2026-07-12_1.md");
+        .join(".dev-doc/other-branch/task/task_2026-07-12.md");
 
     let output = run_dow(dir.path(), &["doctor", "--global"]);
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();

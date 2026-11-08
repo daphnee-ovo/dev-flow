@@ -1,3 +1,65 @@
+// FrameworkTree
+// guard.rs
+// ├── struct GuardPath
+// ├── impl GuardPath
+// ├── new()
+// ├── is_under()
+// ├── is_exact()
+// ├── relative_to()
+// ├── extension()
+// ├── file_name()
+// ├── exists()
+// ├── is_dir()
+// ├── display()
+// ├── struct GuardContext
+// ├── impl GuardContext
+// ├── new()
+// ├── is_ai_config()
+// ├── current_branch_dir()
+// ├── read_phase_mode()
+// ├── doc_root_path()
+// ├── deny()
+// ├── ask()
+// ├── run()
+// ├── enum PhaseDecision
+// ├── is_dangerous_system_path()
+// ├── check_cross_branch()
+// ├── check_phase_write()
+// ├── check_devdoc_direct_create()
+// ├── has_active_claim()
+// ├── check_agent_file_access()
+// ├── normalize_scope_entry()
+// ├── scope_entry_matches()
+// ├── get_issue_files()
+// ├── has_pending_work()
+// ├── is_code_file()
+// ├── is_valid_devdoc_file()
+// ├── enum GuardTargets
+// ├── resolve_targets()
+// ├── extract_targets_from_json()
+// ├── extract_apply_patch_targets()
+// ├── extract_command_targets()
+// ├── is_trusted_flow_command()
+// ├── is_trusted_dow_invocation()
+// ├── is_trusted_dow_executable()
+// ├── split_shell_pipeline()
+// ├── enum ShellToken
+// ├── flush_shell_word()
+// ├── struct HeredocDelimiter
+// ├── read_shell_word()
+// ├── skip_heredoc_bodies()
+// ├── tokenize_shell()
+// ├── shell_words()
+// ├── extract_write_targets_from_command()
+// ├── extract_write_targets_from_tokens()
+// ├── shell_command_segments()
+// ├── simple_command_words()
+// ├── executable_name()
+// ├── find_command_index()
+// ├── first_positional_arg()
+// ├── positional_args()
+// └── looks_like_path()
+
 // dow/src/hooks/
 // ├── guard.rs  -- dow hooks guard (file write guardian)
 //
@@ -478,7 +540,7 @@ fn check_devdoc_direct_create(path: &GuardPath, ctx: &GuardContext) -> Option<St
     // Task files: always block
     if rel_str.starts_with("task/") && rel_str.ends_with(".md") {
         let name = rel_str.split('/').last().unwrap_or("");
-        if name.starts_with("task_") || name.starts_with("done_task_") {
+        if name.starts_with("task_") {
             if !path.exists() {
                 return Some(format!(
                     "[dev-flow BLOCKED] manual creation of task files is prohibited, please use `dow task create`"
@@ -493,7 +555,7 @@ fn check_devdoc_direct_create(path: &GuardPath, ctx: &GuardContext) -> Option<St
     // Issue files: always block
     if rel_str.starts_with("issue/") && rel_str.ends_with(".md") {
         let name = rel_str.split('/').last().unwrap_or("");
-        if name.starts_with("issue_") || name.starts_with("closed_issue_") {
+        if name.starts_with("issue_") {
             if !path.exists() {
                 return Some(format!(
                     "[dev-flow BLOCKED] manual creation of issue files is prohibited, please use `dow issue create`"
@@ -795,14 +857,12 @@ fn is_valid_devdoc_file(path: &GuardPath, ctx: &GuardContext) -> bool {
 
     if rel_str.starts_with("task/") {
         let filename = &rel_str[5..];
-        return (filename.starts_with("task_") || filename.starts_with("done_task_"))
-            && filename.ends_with(".md");
+        return filename.starts_with("task_") && filename.ends_with(".md");
     }
 
     if rel_str.starts_with("issue/") {
         let filename = &rel_str[6..];
-        return (filename.starts_with("issue_") || filename.starts_with("closed_issue_"))
-            && filename.ends_with(".md");
+        return filename.starts_with("issue_") && filename.ends_with(".md");
     }
 
     false

@@ -194,8 +194,8 @@ The plugin maintains a `.dev-doc/` directory in your project, organized by branc
     ├── BRAINSTORM.md      # Brainstorming notes
     ├── PRD.md             # Product requirements
     ├── SPEC.md            # Technical specification
-    ├── task/              # Task files (task_<date>_<seq>.md)
-    └── issue/             # Issue tracking (issue_<date>_<seq>.md)
+    ├── task/              # Task records (managed by dow)
+    └── issue/             # Issue records (managed by dow)
 ```
 
 ### Iteration Management

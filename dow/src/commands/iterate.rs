@@ -1,3 +1,50 @@
+// FrameworkTree
+// iterate.rs
+// ├── struct IterateOutput
+// ├── enum PreIterateStep
+// ├── run()
+// ├── split_entries()
+// ├── rebuild_entries()
+// ├── archive_task_files()
+// ├── archive_issue_files()
+// ├── count_tasks()
+// ├── describe_pre_iterate_steps()
+// ├── run_pre_iterate()
+// ├── struct PreIterateSnapshot
+// ├── impl PreIterateSnapshot
+// ├── capture()
+// ├── restore()
+// ├── remove_path()
+// ├── read_pre_iterate_steps()
+// ├── parse_pre_iterate_steps()
+// ├── unquote()
+// ├── describe_pre_iterate_step()
+// ├── run_shell_step()
+// ├── sync_version_file()
+// ├── update_package_json_version()
+// ├── update_toml_version()
+// ├── parse_toml_section_header()
+// ├── replace_toml_version_line()
+// ├── find_toml_string_end()
+// ├── git_worktree_paths()
+// ├── git_tracked_paths()
+// ├── count_p0_issues()
+// ├── next_phase()
+// ├── list_archive_files()
+// ├── git_commit()
+// ├── validate_git_add_inputs()
+// ├── run_git()
+// ├── is_dev_doc_gitignored()
+// ├── git_tag()
+// ├── read_changelog_entries()
+// ├── format_commit_message()
+// ├── print_changelog_summary()
+// ├── print_human_preview()
+// ├── generate_token_for_minute()
+// ├── generate_tokens_with_window()
+// ├── check_persistent_docs_sync()
+// └── list_pending_changes()
+
 // dow/src/commands/
 // ├── iterate.rs  -- dow iterate (Iteration Delivery: Validate → Archive → Commit + Tag → Bump)
 //
@@ -10,6 +57,7 @@ use crate::core::{archive_db, doc_root, doc_validator, version, yaml};
 use crate::error::DowError;
 use crate::output;
 use serde::Serialize;
+use rusqlite::Connection;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -223,59 +271,14 @@ pub fn run(args: IterateArgs, human: bool) -> Result<i32, DowError> {
     // Archive task files
     // In audit mode, only archive completed tasks (done_task_*); preserve
     // incomplete task_* files for the next iteration.
-    let is_audit = mode.starts_with("audit/");
     let task_dir = doc_root_path.join("task");
-    if let Ok(entries) = fs::read_dir(&task_dir) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if !name.ends_with(".md") {
-                continue;
-            }
-            let is_done = name.starts_with("done_task_");
-            let is_pending = name.starts_with("task_");
-            if !is_done && !is_pending {
-                continue;
-            }
-            // In audit mode, skip incomplete task files
-            if is_audit && !is_done {
-                continue;
-            }
-            if let Ok(content) = fs::read_to_string(entry.path()) {
-                let tasks = archive_db::parse_task_file(&name, &content);
-                for task in &tasks {
-                    archive_db::insert_task(&conn, &released_version, task)?;
-                }
-            }
-            if let Err(e) = fs::remove_file(entry.path()) {
-                eprintln!(
-                    "[dev-flow] Warning: Failed to delete {} after archive: {}",
-                    name, e
-                );
-            }
-        }
-    }
-
-    // Archive closed issues
     let issue_dir = doc_root_path.join("issue");
-    if let Ok(entries) = fs::read_dir(&issue_dir) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with("closed_issue_") && name.ends_with(".md") {
-                if let Ok(content) = fs::read_to_string(entry.path()) {
-                    let issues = archive_db::parse_issue_file(&name, &content);
-                    for issue in &issues {
-                        archive_db::insert_issue(&conn, &released_version, issue)?;
-                    }
-                }
-                if let Err(e) = fs::remove_file(entry.path()) {
-                    eprintln!(
-                        "[dev-flow] Warning: Failed to delete {} after archive: {}",
-                        name, e
-                    );
-                }
-            }
-        }
-    }
+
+    // Archive checked items; rewrite files that still hold unchecked items.
+    // In audit mode this keeps pending work for the next iteration; in normal
+    // mode the earlier gates guarantee every task is already checked.
+    archive_task_files(&conn, &task_dir, &released_version)?;
+    archive_issue_files(&conn, &issue_dir, &released_version)?;
 
     // Archive documents (PRD/SPEC/TEST/BRAINSTORM)
     for doc_type in &["PRD", "SPEC", "TEST", "BRAINSTORM"] {
@@ -386,6 +389,153 @@ pub fn run(args: IterateArgs, human: bool) -> Result<i32, DowError> {
     Ok(0)
 }
 
+/// Split a task/issue file into its frontmatter block and checklist entries.
+fn split_entries(content: &str) -> (String, Vec<(bool, String)>) {
+    let lines: Vec<&str> = content.lines().collect();
+    let mut frontmatter_end = 0usize;
+    if lines.first().map(|line| line.trim()) == Some("---") {
+        if let Some(pos) = lines.iter().skip(1).position(|line| line.trim() == "---") {
+            frontmatter_end = pos + 2;
+        }
+    }
+    let frontmatter = if frontmatter_end == 0 {
+        String::new()
+    } else {
+        format!("{}\n", lines[..frontmatter_end].join("\n"))
+    };
+
+    let mut entries: Vec<(bool, String)> = Vec::new();
+    for line in &lines[frontmatter_end..] {
+        if line.starts_with("- [") {
+            entries.push((line.starts_with("- [x]"), format!("{}\n", line)));
+        } else if let Some((_, body)) = entries.last_mut() {
+            body.push_str(line);
+            body.push('\n');
+        }
+    }
+    (frontmatter, entries)
+}
+
+/// Rebuild a file from its frontmatter (with an updated item count) and the
+/// retained entries.
+fn rebuild_entries(frontmatter: &str, entries: &[(bool, String)], count: usize) -> String {
+    let mut output = String::new();
+    if !frontmatter.is_empty() {
+        for line in frontmatter.lines() {
+            if line.starts_with("nums:") {
+                output.push_str(&format!("nums: {}", count));
+            } else {
+                output.push_str(line);
+            }
+            output.push('\n');
+        }
+    }
+    for (_, body) in entries {
+        output.push_str(body);
+    }
+    output
+}
+
+fn archive_task_files(
+    conn: &Connection,
+    task_dir: &Path,
+    version: &str,
+) -> Result<(), DowError> {
+    if !task_dir.is_dir() {
+        return Ok(());
+    }
+    let Ok(entries) = fs::read_dir(task_dir) else {
+        return Ok(());
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.starts_with("task_") || !name.ends_with(".md") {
+            continue;
+        }
+        let Ok(content) = fs::read_to_string(entry.path()) else {
+            continue;
+        };
+        let (frontmatter, entries) = split_entries(&content);
+        let checked: Vec<_> = entries.iter().filter(|(done, _)| *done).cloned().collect();
+        if !checked.is_empty() {
+            let archived = rebuild_entries(&frontmatter, &checked, checked.len());
+            let tasks = archive_db::parse_task_file(&name, &archived);
+            for task in &tasks {
+                archive_db::insert_task(conn, version, task)?;
+            }
+        }
+
+        let remaining: Vec<_> = entries.into_iter().filter(|(done, _)| !*done).collect();
+        if remaining.is_empty() {
+            if let Err(e) = fs::remove_file(entry.path()) {
+                eprintln!(
+                    "[dev-flow] Warning: Failed to delete {} after archive: {}",
+                    name, e
+                );
+            }
+        } else {
+            let rewritten = rebuild_entries(&frontmatter, &remaining, remaining.len());
+            if let Err(e) = fs::write(entry.path(), rewritten) {
+                eprintln!(
+                    "[dev-flow] Warning: Failed to rewrite {} after archive: {}",
+                    name, e
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn archive_issue_files(
+    conn: &Connection,
+    issue_dir: &Path,
+    version: &str,
+) -> Result<(), DowError> {
+    if !issue_dir.is_dir() {
+        return Ok(());
+    }
+    let Ok(entries) = fs::read_dir(issue_dir) else {
+        return Ok(());
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.starts_with("issue_") || !name.ends_with(".md") {
+            continue;
+        }
+        let Ok(content) = fs::read_to_string(entry.path()) else {
+            continue;
+        };
+        let (frontmatter, entries) = split_entries(&content);
+        let checked: Vec<_> = entries.iter().filter(|(done, _)| *done).cloned().collect();
+        if !checked.is_empty() {
+            let archived = rebuild_entries(&frontmatter, &checked, checked.len());
+            let issues = archive_db::parse_issue_file(&name, &archived);
+            for issue in &issues {
+                archive_db::insert_issue(conn, version, issue)?;
+            }
+        }
+
+        let remaining: Vec<_> = entries.into_iter().filter(|(done, _)| !*done).collect();
+        if remaining.is_empty() {
+            if let Err(e) = fs::remove_file(entry.path()) {
+                eprintln!(
+                    "[dev-flow] Warning: Failed to delete {} after archive: {}",
+                    name, e
+                );
+            }
+        } else {
+            let rewritten = rebuild_entries(&frontmatter, &remaining, remaining.len());
+            if let Err(e) = fs::write(entry.path(), rewritten) {
+                eprintln!(
+                    "[dev-flow] Warning: Failed to rewrite {} after archive: {}",
+                    name, e
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 fn count_tasks(doc_root: &Path) -> (u32, u32) {
     let task_dir = doc_root.join("task");
     let mut total = 0u32;
@@ -394,7 +544,7 @@ fn count_tasks(doc_root: &Path) -> (u32, u32) {
     if let Ok(entries) = fs::read_dir(&task_dir) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
-            if (!name.starts_with("task_") && !name.starts_with("done_task_"))
+            if !name.starts_with("task_")
                 || !name.ends_with(".md")
             {
                 continue;
@@ -902,18 +1052,14 @@ fn next_phase(effective_mode: &str, _full_mode: &str) -> String {
     .to_string()
 }
 
-fn list_archive_files(doc_root: &Path, audit_mode: bool) -> Vec<String> {
+fn list_archive_files(doc_root: &Path, _audit_mode: bool) -> Vec<String> {
     let mut files = Vec::new();
 
     let task_dir = doc_root.join("task");
     if let Ok(entries) = fs::read_dir(&task_dir) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
-            if name.ends_with(".md") {
-                // In audit mode, only list done_task_* files
-                if audit_mode && !name.starts_with("done_task_") {
-                    continue;
-                }
+            if name.starts_with("task_") && name.ends_with(".md") {
                 files.push(name);
             }
         }
@@ -923,7 +1069,7 @@ fn list_archive_files(doc_root: &Path, audit_mode: bool) -> Vec<String> {
     if let Ok(entries) = fs::read_dir(&issue_dir) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
-            if name.starts_with("closed_issue_") && name.ends_with(".md") {
+            if name.starts_with("issue_") && name.ends_with(".md") {
                 files.push(name);
             }
         }

@@ -2,9 +2,9 @@
 
 ## 路径
 
-`dev-doc/<branch>/issue/issue_<YYYY-MM-DD>_<seq>.md`
+`dev-doc/<branch>/issue/issue_<YYYY-MM-DD>.md`
 
-关闭标记：hook 自动重命名为 `closed_issue_<YYYY-MM-DD>_<seq>.md`
+关闭状态只由条目的 checkbox 表达，文件名不随状态变化。
 
 ## Public Input
 
@@ -59,10 +59,10 @@ nums: <issue 总数>
 
 ## 完成规则
 
-- 修复 issue 后需手动将 `[ ]` 改为 `[x]` 并填写 fix 字段，但不需要手动重命名文件（hook 自动完成）
-- 文件内所有 checkbox 均为 `[x]` → `dow hooks post-write` 自动重命名为 `closed_` 前缀
-- `/iterate` 时 `closed_issue_*.md` 自动归档到 `dev-doc/archive.db`（SQLite），源文件删除
-- 未关闭的 issue 文件留在当前目录带入下一轮迭代
+- 修复 issue 后将 `[ ]` 改为 `[x]` 并填写 fix 字段（`dow issue close` 或手动编辑），文件名保持不变
+- `/iterate` 时归档已关闭条目到 `dev-doc/archive.db`（SQLite）；文件中没有未关闭条目时删除文件
+- 未关闭的 issue 条目留在原文件带入下一轮迭代
+- `/iterate` 前不允许存在未关闭的 P0 issue
 
 ## 优先级展示
 
@@ -70,5 +70,5 @@ dow hooks context 按优先级分层：P0 全关闭才展示 P1 标题。
 
 ## 命名规则
 
-- `seq`：当天的序号，从 1 开始（`type` 属于每个 issue，不参与文件名）
-- 创建新 issue：`dow issue create`（自动计算序号；格式可用 `dow issue schema` 查询）
+- 每个分支每天一个文件：`issue_<YYYY-MM-DD>.md`
+- 创建新 issue：`dow issue create`（同一天追加到当天文件；格式可用 `dow issue schema` 查询）

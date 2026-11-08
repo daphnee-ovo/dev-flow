@@ -176,17 +176,7 @@ pub(crate) fn task_done(doc_root: &Path, id: &str) -> Result<(), String> {
                     &format!("- [ ] {}:", normalized),
                     &format!("- [x] {}:", normalized),
                 );
-
-                // If all tasks done, rename to done_
-                if !crate::core::task_store::has_undone_items(&new_content) {
-                    let filename = path.file_name().unwrap().to_string_lossy().to_string();
-                    let done_filename = format!("done_{}", filename);
-                    let done_path = task_dir.join(&done_filename);
-                    fs::write(path, &new_content).map_err(|e| e.to_string())?;
-                    fs::rename(path, &done_path).map_err(|e| e.to_string())?;
-                } else {
-                    fs::write(path, &new_content).map_err(|e| e.to_string())?;
-                }
+                fs::write(path, &new_content).map_err(|e| e.to_string())?;
                 return Ok(());
             }
         }
@@ -203,13 +193,13 @@ pub(crate) fn task_reopen(doc_root: &Path, id: &str) -> Result<(), String> {
 
     let normalized = crate::core::item_id::normalize_full(id);
 
-    // Search in all task files including done_ prefixed ones
+    // Search in all task files
     let entries = fs::read_dir(&task_dir).map_err(|e| e.to_string())?;
     let all_files: Vec<PathBuf> = entries
         .flatten()
         .filter(|e| {
             let name = e.file_name().to_string_lossy().to_string();
-            name.ends_with(".md") && (name.starts_with("task_") || name.starts_with("done_"))
+            name.ends_with(".md") && name.starts_with("task_")
         })
         .map(|e| e.path())
         .collect();
@@ -222,14 +212,6 @@ pub(crate) fn task_reopen(doc_root: &Path, id: &str) -> Result<(), String> {
                     &format!("- [ ] {}:", normalized),
                 );
                 fs::write(path, &new_content).map_err(|e| e.to_string())?;
-
-                // If file has done_ prefix, remove it
-                let filename = path.file_name().unwrap().to_string_lossy().to_string();
-                if filename.starts_with("done_") {
-                    let new_name = filename.strip_prefix("done_").unwrap();
-                    let new_path = task_dir.join(new_name);
-                    fs::rename(path, &new_path).map_err(|e| e.to_string())?;
-                }
                 return Ok(());
             }
         }
@@ -292,17 +274,6 @@ pub(crate) fn issue_close(doc_root: &Path, id: &str, fix_text: Option<&str>) -> 
             // Close: change [ ] to [x]
             let closed = close_issue_in_content(&content_to_close, &normalized);
             fs::write(path, &closed).map_err(|e| e.to_string())?;
-
-            // If all issues closed, rename to closed_
-            let final_content = fs::read_to_string(path).unwrap_or_default();
-            let total: usize = final_content.lines().filter(|l| l.starts_with("- [")).count();
-            let done: usize = final_content.lines().filter(|l| l.starts_with("- [x]")).count();
-            if total > 0 && total == done {
-                let filename = path.file_name().unwrap().to_string_lossy().to_string();
-                let new_filename = format!("closed_{}", filename);
-                let new_path = issue_dir.join(&new_filename);
-                fs::rename(path, &new_path).map_err(|e| e.to_string())?;
-            }
             return Ok(());
         }
     }
@@ -323,8 +294,7 @@ pub(crate) fn issue_reopen(doc_root: &Path, id: &str) -> Result<(), String> {
         .flatten()
         .filter(|e| {
             let name = e.file_name().to_string_lossy().to_string();
-            name.ends_with(".md")
-                && (name.starts_with("issue_") || name.starts_with("closed_"))
+            name.ends_with(".md") && name.starts_with("issue_")
         })
         .map(|e| e.path())
         .collect();
@@ -353,14 +323,6 @@ pub(crate) fn issue_reopen(doc_root: &Path, id: &str) -> Result<(), String> {
                 new_content
             };
             fs::write(path, &final_content).map_err(|e| e.to_string())?;
-
-            // Remove closed_ prefix if present
-            let filename = path.file_name().unwrap().to_string_lossy().to_string();
-            if filename.starts_with("closed_") {
-                let new_name = filename.strip_prefix("closed_").unwrap();
-                let new_path = issue_dir.join(new_name);
-                fs::rename(path, &new_path).map_err(|e| e.to_string())?;
-            }
             return Ok(());
         }
     }
@@ -401,13 +363,13 @@ pub(crate) fn task_update_field(doc_root: &Path, id: &str, field: &str, value: &
 
     let normalized = crate::core::item_id::normalize_full(id);
 
-    // Search in all task files (including done_)
+    // Search in all task files
     let entries = fs::read_dir(&task_dir).map_err(|e| e.to_string())?;
     let all_files: Vec<PathBuf> = entries
         .flatten()
         .filter(|e| {
             let name = e.file_name().to_string_lossy().to_string();
-            name.ends_with(".md") && (name.starts_with("task_") || name.starts_with("done_"))
+            name.ends_with(".md") && name.starts_with("task_")
         })
         .map(|e| e.path())
         .collect();
@@ -456,8 +418,7 @@ pub(crate) fn issue_update_field(doc_root: &Path, id: &str, field: &str, value: 
         .flatten()
         .filter(|e| {
             let name = e.file_name().to_string_lossy().to_string();
-            name.ends_with(".md")
-                && (name.starts_with("issue_") || name.starts_with("closed_"))
+            name.ends_with(".md") && name.starts_with("issue_")
         })
         .map(|e| e.path())
         .collect();
