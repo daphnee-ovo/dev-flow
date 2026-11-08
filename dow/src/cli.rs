@@ -521,6 +521,10 @@ pub struct DoctorArgs {
     /// Auto-fix fixable issues
     #[arg(long)]
     pub fix: bool,
+
+    /// Scan and fix every branch under .dev-doc, not just the current branch
+    #[arg(long)]
+    pub global: bool,
 }
 
 // ─── Init ────────────────────────────────────────────────────────────────────

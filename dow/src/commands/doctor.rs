@@ -44,80 +44,67 @@ pub fn run(args: DoctorArgs, human: bool) -> Result<i32, DowError> {
 
     let map = yaml::read(&status_file).map_err(|e| DowError::new(e.to_string(), 1))?;
     let phase = map.get("phase").cloned().unwrap_or_default();
-    let mode = map.get("mode").cloned().unwrap_or_default();
+
+    let roots = doc_roots(&doc_root_path, args.global);
+    let prefixed = roots.len() > 1;
 
     let mut errors: Vec<String> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
     let mut ok: Vec<String> = Vec::new();
     let mut fixed: Vec<String> = Vec::new();
 
-    // ══════════════════════════════════════════════════════════════════════
-    // Phase 1: check.rs logic (document sync / consistency checks)
-    // ══════════════════════════════════════════════════════════════════════
-
-    check_changelog(&doc_root_path, &mut warnings, &mut ok);
-    let (total_tasks, done_tasks) =
-        check_tasks(&doc_root_path, &phase, &mut errors, &mut warnings, &mut ok);
-    check_issues(&doc_root_path, &phase, &mut errors, &mut warnings, &mut ok);
-    check_time_sync(&map, &mut warnings, &mut ok);
-    check_phase_files(&doc_root_path, &phase, &mut warnings);
-    check_spec_ac(&doc_root_path, &mode, &mut errors, &mut warnings);
-    check_test_report(&doc_root_path, total_tasks, done_tasks, &mut warnings);
-    check_task_nums(&doc_root_path, &mut errors);
-    check_legacy_test_scope(&doc_root_path, &mut warnings);
-    check_archive_test_column(&mut warnings);
-
-    // ══════════════════════════════════════════════════════════════════════
-    // Phase 2: validate.rs logic (structural checks)
-    // ══════════════════════════════════════════════════════════════════════
-
-    check_directories(&doc_root_path, &mut fixed);
-    check_gitignore(&mut fixed);
-    check_stale_root_files(&doc_root_path, &mut warnings);
-    check_legacy_doc_dir(&mut warnings);
-
-    // ══════════════════════════════════════════════════════════════════════
-    // Phase 3: doc_validator::validate_all() (content validation)
-    // ══════════════════════════════════════════════════════════════════════
-
-    let validation_errors = doc_validator::validate_all(&doc_root_path);
-    for ve in &validation_errors {
-        let prefix = if ve.fixable { "[fixable] " } else { "" };
-        let msg = format!("{}{}: {}", prefix, ve.file, ve.message);
-        errors.push(msg);
+    for root in &roots {
+        check_doc_root(
+            root,
+            &prefix_for(root, prefixed),
+            &mut errors,
+            &mut warnings,
+            &mut ok,
+        );
     }
 
-    // ══════════════════════════════════════════════════════════════════════
-    // Phase 4: --fix mode (auto-fix from fix.rs logic)
-    // ══════════════════════════════════════════════════════════════════════
+    // Project-level checks run once.
+    check_directories(&doc_root_path, &mut fixed);
+    check_gitignore(&mut fixed);
+    check_legacy_doc_dir(&mut warnings);
+    check_archive_test_column(&mut warnings);
 
     if args.fix {
-        let (fix_fixed, fix_unfixable) = run_auto_fix(&doc_root_path);
-        fixed.extend(fix_fixed);
+        let mut unfixable: Vec<String> = Vec::new();
+        for root in &roots {
+            let prefix = prefix_for(root, prefixed);
+            let (fix_fixed, fix_unfixable) = run_auto_fix(root, args.global);
+            fixed.extend(
+                fix_fixed
+                    .into_iter()
+                    .map(|msg| format!("{}{}", prefix, msg)),
+            );
+            unfixable.extend(
+                fix_unfixable
+                    .into_iter()
+                    .map(|msg| format!("{}{}", prefix, msg)),
+            );
+        }
 
         // After fix: reset errors and re-validate from scratch
         errors.clear();
         warnings.clear();
         ok.clear();
 
-        // Re-run all checks on the now-fixed state
-        check_changelog(&doc_root_path, &mut warnings, &mut ok);
-        check_tasks(&doc_root_path, &phase, &mut errors, &mut warnings, &mut ok);
-        check_issues(&doc_root_path, &phase, &mut errors, &mut warnings, &mut ok);
-        check_time_sync(&map, &mut warnings, &mut ok);
-        check_phase_files(&doc_root_path, &phase, &mut warnings);
-        check_spec_ac(&doc_root_path, &mode, &mut errors, &mut warnings);
-        check_task_nums(&doc_root_path, &mut errors);
-        check_legacy_test_scope(&doc_root_path, &mut warnings);
+        for root in &roots {
+            check_doc_root(
+                root,
+                &prefix_for(root, prefixed),
+                &mut errors,
+                &mut warnings,
+                &mut ok,
+            );
+        }
+        check_legacy_doc_dir(&mut warnings);
         check_archive_test_column(&mut warnings);
 
-        let post_fix_errors = doc_validator::validate_all(&doc_root_path);
-        for ve in &post_fix_errors {
-            errors.push(format!("{}: {}", ve.file, ve.message));
-        }
-
         // Add unfixable items
-        for u in fix_unfixable {
+        for u in unfixable {
             if !errors.contains(&u) {
                 errors.push(u);
             }
@@ -146,6 +133,91 @@ pub fn run(args: DoctorArgs, human: bool) -> Result<i32, DowError> {
     }
 
     Ok(if pass { 0 } else { 1 })
+}
+
+/// Document roots covered by this run: the current branch, or every branch
+/// under `.dev-doc` with `--global`.
+fn doc_roots(current: &Path, global: bool) -> Vec<PathBuf> {
+    if !global {
+        return vec![current.to_path_buf()];
+    }
+    let Some(base) = current.parent() else {
+        return vec![current.to_path_buf()];
+    };
+    let mut roots: Vec<PathBuf> = fs::read_dir(base)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir() && path.join("STATUS.yaml").exists())
+        .collect();
+    roots.sort();
+    if !roots.iter().any(|path| path == current) {
+        roots.push(current.to_path_buf());
+    }
+    roots
+}
+
+fn prefix_for(root: &Path, prefixed: bool) -> String {
+    if !prefixed {
+        return String::new();
+    }
+    match root.file_name() {
+        Some(name) => format!("{}: ", name.to_string_lossy()),
+        None => String::new(),
+    }
+}
+
+/// Run the per-document-root checks and append their results.
+fn check_doc_root(
+    root: &Path,
+    prefix: &str,
+    errors: &mut Vec<String>,
+    warnings: &mut Vec<String>,
+    ok: &mut Vec<String>,
+) {
+    let map = yaml::read(&root.join("STATUS.yaml")).unwrap_or_default();
+    let phase = map.get("phase").cloned().unwrap_or_default();
+    let mode = map.get("mode").cloned().unwrap_or_default();
+
+    let mut root_errors: Vec<String> = Vec::new();
+    let mut root_warnings: Vec<String> = Vec::new();
+    let mut root_ok: Vec<String> = Vec::new();
+
+    check_changelog(root, &mut root_warnings, &mut root_ok);
+    let (total_tasks, done_tasks) = check_tasks(
+        root,
+        &phase,
+        &mut root_errors,
+        &mut root_warnings,
+        &mut root_ok,
+    );
+    check_issues(
+        root,
+        &phase,
+        &mut root_errors,
+        &mut root_warnings,
+        &mut root_ok,
+    );
+    check_time_sync(&map, &mut root_warnings, &mut root_ok);
+    check_phase_files(root, &phase, &mut root_warnings);
+    check_spec_ac(root, &mode, &mut root_errors, &mut root_warnings);
+    check_test_report(root, total_tasks, done_tasks, &mut root_warnings);
+    check_task_nums(root, &mut root_errors);
+    check_legacy_test_scope(root, &mut root_warnings);
+    check_stale_root_files(root, &mut root_warnings);
+
+    for ve in &doc_validator::validate_all(root) {
+        let fixable = if ve.fixable { "[fixable] " } else { "" };
+        root_errors.push(format!("{}{}: {}", fixable, ve.file, ve.message));
+    }
+
+    let add = |dst: &mut Vec<String>, items: Vec<String>, prefix: &str| {
+        dst.extend(items.into_iter().map(|msg| format!("{}{}", prefix, msg)));
+    };
+    add(errors, root_errors, prefix);
+    add(warnings, root_warnings, prefix);
+    add(ok, root_ok, prefix);
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -268,7 +340,7 @@ fn check_legacy_test_scope(doc_root: &Path, warnings: &mut Vec<String>) {
             if let Ok(content) = fs::read_to_string(entry.path()) {
                 if crate::commands::task::has_legacy_test_scope(&content) {
                     warnings.push(format!(
-                        "{}: tests declared under files (legacy layout); run `dow doctor --fix` to move them to a top-level test list",
+                        "{}: tests declared under files (legacy layout); run `dow doctor --fix --global` to move them to a top-level test list",
                         name
                     ));
                 }
@@ -288,7 +360,7 @@ fn check_archive_test_column(warnings: &mut Vec<String>) {
     };
     if crate::core::archive_db::has_legacy_test_column(&conn) {
         warnings.push(
-            "archive.db: tasks table still uses the legacy files_test column; run `dow doctor --fix` to rename it to test".to_string(),
+            "archive.db: tasks table still uses the legacy files_test column; run `dow doctor --fix --global` to rename it to test".to_string(),
         );
     }
 }
@@ -580,7 +652,7 @@ fn check_legacy_doc_dir(warnings: &mut Vec<String>) {
 // ══════════════════════════════════════════════════════════════════════════════
 
 /// Run auto-fix on issue and task files, returns (fixed_items, unfixable_items)
-fn run_auto_fix(doc_root: &Path) -> (Vec<String>, Vec<String>) {
+fn run_auto_fix(doc_root: &Path, global: bool) -> (Vec<String>, Vec<String>) {
     let mut fixed = Vec::new();
     let mut unfixable = Vec::new();
 
@@ -651,43 +723,47 @@ fn run_auto_fix(doc_root: &Path) -> (Vec<String>, Vec<String>) {
         }
     }
 
-    // Fix legacy `files.test` layout in task files
-    if task_dir.is_dir() {
-        if let Ok(entries) = fs::read_dir(&task_dir) {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().to_string();
-                if !name.ends_with(".md")
-                    || !(name.starts_with("task_") || name.starts_with("done_task_"))
-                {
-                    continue;
-                }
-                let Ok(content) = fs::read_to_string(entry.path()) else {
-                    continue;
-                };
-                let Some(migrated) = crate::commands::task::migrate_legacy_test_scope(&content)
-                else {
-                    continue;
-                };
-                match fs::write(entry.path(), &migrated) {
-                    Ok(()) => fixed.push(format!(
-                        "{}: moved tests from files to a top-level test list",
-                        name
-                    )),
-                    Err(error) => unfixable.push(format!("{}: write failed - {}", name, error)),
+    // Cross-version migration runs only with --global, so every branch is
+    // adapted together.
+    if global {
+        // Fix legacy `files.test` layout in task files
+        if task_dir.is_dir() {
+            if let Ok(entries) = fs::read_dir(&task_dir) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if !name.ends_with(".md")
+                        || !(name.starts_with("task_") || name.starts_with("done_task_"))
+                    {
+                        continue;
+                    }
+                    let Ok(content) = fs::read_to_string(entry.path()) else {
+                        continue;
+                    };
+                    let Some(migrated) = crate::commands::task::migrate_legacy_test_scope(&content)
+                    else {
+                        continue;
+                    };
+                    match fs::write(entry.path(), &migrated) {
+                        Ok(()) => fixed.push(format!(
+                            "{}: moved tests from files to a top-level test list",
+                            name
+                        )),
+                        Err(error) => unfixable.push(format!("{}: write failed - {}", name, error)),
+                    }
                 }
             }
         }
-    }
 
-    // Rename the legacy archive `files_test` column to `test`
-    let archive_base = crate::core::archive_db::archive_base();
-    if archive_base.join("archive.db").exists() {
-        match crate::core::archive_db::open_or_create(&archive_base)
-            .and_then(|conn| crate::core::archive_db::migrate_test_column(&conn))
-        {
-            Ok(true) => fixed.push("archive.db: renamed files_test column to test".to_string()),
-            Ok(false) => {}
-            Err(error) => unfixable.push(format!("archive.db: migration failed - {}", error)),
+        // Rename the legacy archive `files_test` column to `test`
+        let archive_base = crate::core::archive_db::archive_base();
+        if archive_base.join("archive.db").exists() {
+            match crate::core::archive_db::open_or_create(&archive_base)
+                .and_then(|conn| crate::core::archive_db::migrate_test_column(&conn))
+            {
+                Ok(true) => fixed.push("archive.db: renamed files_test column to test".to_string()),
+                Ok(false) => {}
+                Err(error) => unfixable.push(format!("archive.db: migration failed - {}", error)),
+            }
         }
     }
 

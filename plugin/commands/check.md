@@ -16,7 +16,8 @@ dow doctor
 `dow doctor` performs the current structure, schema and documentation checks.
 Use `dow doctor --fix` when automatic repair is explicitly requested.
 
-`--fix` also migrates legacy layouts to the current format.
+Cross-version migration runs only through `dow doctor --fix --global`, which
+covers every branch under `.dev-doc`.
 
 ## Notes
 

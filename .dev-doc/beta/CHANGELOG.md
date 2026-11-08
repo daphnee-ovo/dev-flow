@@ -16,3 +16,4 @@
 
 ## 2026-11-08
 - 18:43 Merge branch 'feature/prompt' into beta
+- 19:11 feat: move task test scope to a top-level field with command entries

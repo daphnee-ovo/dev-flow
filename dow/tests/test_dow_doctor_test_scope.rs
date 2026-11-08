@@ -16,6 +16,24 @@ fn setup_project(dir: &Path) -> PathBuf {
     doc
 }
 
+/// Add another branch directory under `.dev-doc` with a legacy task file.
+fn add_legacy_branch(doc: &Path, branch: &str) {
+    let root = doc.parent().unwrap().join(branch);
+    fs::create_dir_all(root.join("task")).unwrap();
+    fs::create_dir_all(root.join("issue")).unwrap();
+    fs::write(
+        root.join("STATUS.yaml"),
+        "name: test\nphase: DEV\nmode: fast\nupdated: 2026-07-12 10:00\nstarted: 2026-07-12 10:00\n",
+    )
+    .unwrap();
+    fs::write(root.join("CHANGELOG.md"), "# Changelog\n").unwrap();
+    fs::write(
+        root.join("task/task_2026-07-12_1.md"),
+        "---\ntitle: TASK - other branch\nnums: 1\n---\n\n- [ ] TASK-T001: other branch\n  - type: feat\n  - priority: P1\n  - refs: user-request\n  - files:\n      create: []\n      modify: [src/lib.rs]\n      test: [tests/a.rs]\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - migrated\n",
+    )
+    .unwrap();
+}
+
 fn run_dow(dir: &Path, args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_dow"))
         .args(args)
@@ -78,7 +96,13 @@ fn doctor_fix_migrates_legacy_files_test_to_top_level_block() {
     let doc = setup_project(dir.path());
     write_legacy_task(&doc);
 
-    let output = run_dow(dir.path(), &["doctor", "--fix"]);
+    // Migration is global-only: a plain --fix leaves the legacy layout alone.
+    let plain = run_dow(dir.path(), &["doctor", "--fix"]);
+    assert!(plain.status.success());
+    let content = fs::read_to_string(doc.join("task/task_2026-07-12_1.md")).unwrap();
+    assert!(content.contains("      test: [tests/a.rs, bash tests/run.sh]"));
+
+    let output = run_dow(dir.path(), &["doctor", "--fix", "--global"]);
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(
         result["fixed"].as_array().unwrap().iter().any(|item| item
@@ -192,7 +216,7 @@ fn doctor_fix_renames_archive_column_and_keeps_rows() {
     let _doc = setup_project(dir.path());
     create_legacy_archive(dir.path());
 
-    let output = run_dow(dir.path(), &["doctor", "--fix"]);
+    let output = run_dow(dir.path(), &["doctor", "--fix", "--global"]);
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(
         result["fixed"].as_array().unwrap().iter().any(|item| item
@@ -216,4 +240,57 @@ fn doctor_fix_renames_archive_column_and_keeps_rows() {
         )
         .unwrap();
     assert_eq!(value, "[\"tests/a.rs\"]");
+}
+
+#[test]
+fn doctor_without_global_skips_other_branches() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_project(dir.path());
+    add_legacy_branch(&doc, "other-branch");
+
+    let output = run_dow(dir.path(), &["doctor"]);
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        !warnings(&result)
+            .iter()
+            .any(|warning| warning.contains("tests declared under files")),
+        "warnings: {:?}",
+        warnings(&result)
+    );
+}
+
+#[test]
+fn doctor_global_detects_and_fixes_other_branches() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_project(dir.path());
+    add_legacy_branch(&doc, "other-branch");
+    let other_task = dir
+        .path()
+        .join(".dev-doc/other-branch/task/task_2026-07-12_1.md");
+
+    let output = run_dow(dir.path(), &["doctor", "--global"]);
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        warnings(&result)
+            .iter()
+            .any(|warning| warning.contains("other-branch: ") && warning.contains("legacy layout")),
+        "warnings: {:?}",
+        warnings(&result)
+    );
+
+    let output = run_dow(dir.path(), &["doctor", "--global", "--fix"]);
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        result["fixed"].as_array().unwrap().iter().any(|item| item
+            .as_str()
+            .unwrap()
+            .contains("other-branch: ")
+            && item.as_str().unwrap().contains("moved tests from files")),
+        "fixed: {:?}",
+        result["fixed"]
+    );
+
+    let content = fs::read_to_string(&other_task).unwrap();
+    assert!(!content.contains("      test: ["), "content:\n{}", content);
+    assert!(content.contains("  - test:\n"));
 }
