@@ -23,3 +23,5 @@
 - 22:20 feat: replace issue source with per-issue type
 - 22:38 refactor: Switch task/issue filename validation to per-day files
 - 23:29 refactor: store tasks and issues in per-day files
+- 23:40 fix: ISSUE-I005：Test TASK-T052 fail:Compiling dev-flow v0.4.0 (/Users/xinyue/ballad/dev-flow/dow)
+- 23:50 docs: make issue and task reference docs user-facing

@@ -1,91 +1,21 @@
-# Task 文件格式规范
+# Task 定义规范
 
-## 路径
+Task 是开发工作的工作单元。通过 `dow task create` 创建、`dow task list` 查看、`dow task done` 完成。
 
-`.dev-doc/<branch>/task/task_<YYYY-MM-DD>.md`（使用 `dow task create` 创建，同一天追加到同一文件）
-
-完成状态只由条目的 checkbox 表达，文件名不随状态变化。
-
-## Public Input
-
-Task create/update accepts a file object via `--files`, for example
-`--files '{"modify":["src/main.rs"]}'`. Stdin JSON places the same object under
-the `files` key. `create` and `modify` are individually optional, but at least
-one must contain a non-empty path; `test` is optional and lists test file paths
-or shell commands, for example `--test 'tests/task.rs,bash tests/run.sh'`.
-
-## 模板
-
-```markdown
----
-title: TASK - <批次主题>
-nums: <任务总数>
----
-
-- [ ] TASK-T001: <任务名称>
-  - type: feat
-  - priority: P0
-  - refs: SPEC-AC-001 或 user-request
-  - files:
-      create: []
-      modify: ["path/to/file"]
-  - test:
-      - tests/test_x.sh
-      - bash tests/test_y.sh
-  - depends_on: []
-  - parallel: false
-  - complexity: S
-  - done_when:
-      - <客观可验证的验收标准>
-
-- [ ] TASK-T002: <任务名称>
-  - type: refactor
-  - priority: P1
-  - refs: SPEC-AC-002
-  - files:
-      create: ["src/new_module.ts"]
-      modify: []
-  - test:
-      - tests/test_module.sh
-  - depends_on: [TASK-T001]
-  - parallel: true
-  - complexity: M
-  - done_when:
-      - <验收标准 1>
-      - <验收标准 2>
-
-- [x] TASK-T003: <任务名称>（已完成）
-  - type: test
-  - priority: P0
-  - refs: SPEC-AC-001
-  - files:
-      create: []
-      modify: ["src/core.ts"]
-  - test:
-      - bash tests/test_core.sh
-  - depends_on: []
-  - parallel: false
-  - complexity: S
-  - done_when:
-      - `bash tests/test_core.sh` 全部 PASS
-```
-
-## 字段说明
+## Field Description
 
 | 字段 | 说明 |
 |------|------|
-| title | yaml 头，批次主题 |
-| nums | yaml 头，该文件中任务总数 |
-| type | 任务类型（详见下方 Type 定义） |
-| priority | P0=阻塞后续任务 / P1=重要不阻塞 / P2=可选优化 |
+| title | 任务名称（祈使句） |
+| type | 任务类型（见下方 Type 定义） |
+| priority | `P0` / `P1` / `P2`：P0=阻塞后续任务，P1=重要但不阻塞，P2=可选优化 |
 | refs | 关联的 SPEC 验收条件或需求来源 |
-| files.create | 需要新建的文件列表 |
-| files.modify | 需要修改的文件列表 |
-| test | 测试文件路径或 shell 命令列表 |
-| depends_on | 前置依赖的任务标识（可跨文件引用：`<文件名>:TASK-T00N`） |
+| files | 文件范围对象，含 `create` / `modify` 两个字符串数组；至少一个包含非空路径 |
+| test | 测试文件路径或 shell 命令列表（可选） |
+| depends_on | 前置依赖的任务 ID |
 | parallel | 是否可与同级任务并行执行 |
-| complexity | S=小 / M=中 / L=大（详见下方定义） |
-| done_when | 可验证的完成标准列表（必须客观具体） |
+| complexity | `S` / `M` / `L`（见下方 Complexity 定义） |
+| done_when | **必填**。可验证的完成标准列表，必须客观具体 |
 
 ## Type 定义
 
@@ -117,9 +47,7 @@ nums: <任务总数>
 
 ## done_when 规范
 
-使用列表格式，每项为一个独立的验收标准。
-
-**优先使用可执行格式**：`command | expected_output` 或 `command → exit_code`
+每项为一个独立的验收标准，优先使用可执行格式：`command | expected_output` 或 `command → exit_code`。
 
 优秀（可自动验证）：
 - "`bash tests/test_auth.sh` 全部 PASS"
@@ -133,19 +61,8 @@ nums: <任务总数>
 不合格（模糊、不可验证）：
 - "完成"、"实现了"、"代码写好了"、"输出错误信息"
 
-## 状态标记
+## 使用规则
 
-- `- [ ]`：未完成
-- `- [x]`：已完成
-
-## 完成规则
-
-- 完成任务后需将 `[ ]` 改为 `[x]`（`dow task done` 或手动编辑），文件名保持不变
-- `/iterate` 时归档已勾选的条目到 `.dev-doc/archive.db`（SQLite）；文件中没有剩余条目时删除文件
-- audit 模式只归档已勾选条目，未勾选条目留在原文件带入下一轮
-- `/iterate` 前会阻断未完成 task（audit 模式除外）
-
-## 命名规则
-
-- 每个分支每天一个文件：`task_<YYYY-MM-DD>.md`
-- 创建新 task：`dow task create`（同一天追加到当天文件）
+- 创建：`dow task create`，必填 `title`、`type`、`priority`、`refs`、`files`、`complexity`、`done_when`
+- 完成：`dow task done <ID>`；所有任务完成后 `/iterate` 才会归档本轮
+- 任务测试通过后才会被标记完成；测试失败时任务保持未完成并生成 issue
