@@ -5,8 +5,7 @@
 // - [Guard Hook](../hooks/guard.rs)
 // - [Claim Core](../core/claim.rs)
 
-use crate::cli::{ClaimArgs, IssueCommands, TaskCommands};
-use crate::commands::{issue as issue_cmd, task as task_cmd};
+use crate::cli::ClaimArgs;
 use crate::core::{claim, doc_root, item_id};
 use crate::error::DowError;
 use crate::output;
@@ -57,10 +56,7 @@ pub fn run(args: ClaimArgs, human: bool) -> Result<i32, DowError> {
                 ));
             }
             Some(0) => {
-                return Err(DowError::new(
-                    "--timeout must be > 0".to_string(),
-                    1,
-                ));
+                return Err(DowError::new("--timeout must be > 0".to_string(), 1));
             }
             Some(t) => Some(t),
             None => None,
@@ -90,37 +86,27 @@ pub fn run(args: ClaimArgs, human: bool) -> Result<i32, DowError> {
         // Check issue files requirement
         check_issue_files(&doc_root_path, &normalized)?;
 
-        claim::add_claims_with_options(&doc_root_path, &normalized, claim::detect_agent_id(), ttl_override)
-            .map_err(|e| DowError::new(format!("Failed to add claim: {}", e), 1))?;
+        claim::add_claims_with_options(
+            &doc_root_path,
+            &normalized,
+            claim::detect_agent_id(),
+            ttl_override,
+        )
+        .map_err(|e| DowError::new(format!("Failed to add claim: {}", e), 1))?;
 
         for id in &normalized {
             let show_id = item_id::normalize_full(id);
             let show_human = human || args.verbose;
-            match item_id::parse(id).map(|parsed| parsed.kind) {
-                Some(item_id::ItemKind::Task) => {
-                    task_cmd::run(
-                        TaskCommands::Show {
-                            ids: vec![show_id.clone()],
-                            verbose: args.verbose,
-                            fields: None,
-                        },
-                        show_human,
-                    )?;
-                }
-                Some(item_id::ItemKind::Issue) => {
-                    issue_cmd::run(
-                        IssueCommands::Show {
-                            ids: vec![show_id.clone()],
-                            verbose: args.verbose,
-                            fields: None,
-                        },
-                        show_human,
-                    )?;
-                }
-                None => {
-                    return Err(DowError::new(format!("Invalid claimed item ID: {}", id), 1));
-                }
-            }
+            let kind = item_id::parse(id)
+                .map(|parsed| parsed.kind)
+                .ok_or_else(|| DowError::new(format!("Invalid claimed item ID: {}", id), 1))?;
+            crate::commands::show::run(
+                vec![show_id.clone()],
+                Some(kind),
+                show_human,
+                args.verbose,
+                None,
+            )?;
 
             if args.verbose {
                 let remaining_secs = claim_remaining_seconds(&doc_root_path, id)?;
@@ -295,7 +281,7 @@ fn check_dependencies(doc_root: &std::path::Path, ids: &[String]) -> Result<(), 
         return Ok(());
     }
 
-    let all_tasks = task_cmd::get_all_task_details(doc_root);
+    let all_tasks = crate::core::task::get_all_task_details(doc_root);
 
     // Get currently claimed task IDs (excluding the ones being claimed now)
     let currently_claimed: Vec<String> = claim::get_active_claims(doc_root)

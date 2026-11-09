@@ -1,68 +1,3 @@
-// FrameworkTree
-// guard.rs
-// ├── struct GuardPath
-// ├── impl GuardPath
-// ├── new()
-// ├── is_under()
-// ├── is_exact()
-// ├── relative_to()
-// ├── extension()
-// ├── file_name()
-// ├── exists()
-// ├── is_dir()
-// ├── display()
-// ├── struct GuardContext
-// ├── impl GuardContext
-// ├── new()
-// ├── is_ai_config()
-// ├── current_branch_dir()
-// ├── read_phase_mode()
-// ├── doc_root_path()
-// ├── deny()
-// ├── ask()
-// ├── run()
-// ├── enum PhaseDecision
-// ├── is_dangerous_system_path()
-// ├── check_cross_branch()
-// ├── check_phase_write()
-// ├── check_devdoc_direct_create()
-// ├── has_active_claim()
-// ├── check_agent_file_access()
-// ├── normalize_scope_entry()
-// ├── scope_entry_matches()
-// ├── get_issue_files()
-// ├── has_pending_work()
-// ├── is_code_file()
-// ├── is_valid_devdoc_file()
-// ├── enum GuardTargets
-// ├── resolve_targets()
-// ├── extract_targets_from_json()
-// ├── extract_apply_patch_targets()
-// ├── extract_command_targets()
-// ├── is_trusted_flow_command()
-// ├── is_trusted_dow_invocation()
-// ├── is_trusted_dow_executable()
-// ├── split_shell_pipeline()
-// ├── enum ShellToken
-// ├── flush_shell_word()
-// ├── struct HeredocDelimiter
-// ├── read_shell_word()
-// ├── skip_heredoc_bodies()
-// ├── tokenize_shell()
-// ├── shell_words()
-// ├── extract_write_targets_from_command()
-// ├── extract_write_targets_from_tokens()
-// ├── shell_command_segments()
-// ├── simple_command_words()
-// ├── executable_name()
-// ├── find_command_index()
-// ├── first_positional_arg()
-// ├── positional_args()
-// └── looks_like_path()
-
-// dow/src/hooks/
-// ├── guard.rs  -- dow hooks guard (file write guardian)
-//
 // Related Docs:
 // - [CLAUDE.md - Hooks](../../../CLAUDE.md#hooks)
 
@@ -623,7 +558,7 @@ fn check_agent_file_access(
     }
 
     // Current agent has claim(s) — collect declared file scope
-    let all_tasks = crate::commands::task::get_all_task_details(doc_root);
+    let all_tasks = crate::core::task::get_all_task_details(doc_root);
     let mut allowed_files: Vec<String> = Vec::new();
 
     for cid in &my_claims {
@@ -640,10 +575,10 @@ fn check_agent_file_access(
                         // Only file-path test entries widen the write scope;
                         // shell command entries are not filesystem paths.
                         for f in task.test.iter() {
-                            if f.is_empty() || crate::commands::task::is_test_command(f) {
+                            if f.is_empty() || crate::core::task::is_test_command(f) {
                                 continue;
                             }
-                            let f = crate::commands::task::strip_test_prefix(f);
+                            let f = crate::core::task::strip_test_prefix(f);
                             if !f.is_empty() {
                                 allowed_files.push(f.to_string());
                             }
@@ -747,9 +682,9 @@ fn get_issue_files(doc_root: &Path, target_id: &str) -> Vec<String> {
                 } else if in_target {
                     let trimmed = line.trim();
                     if let Some(rest) = trimmed.strip_prefix("- files_modify:") {
-                        files.extend(crate::commands::task::parse_inline_list(rest));
+                        files.extend(crate::core::collections::parse_inline_list(rest));
                     } else if let Some(rest) = trimmed.strip_prefix("- files_create:") {
-                        files.extend(crate::commands::task::parse_inline_list(rest));
+                        files.extend(crate::core::collections::parse_inline_list(rest));
                     }
                 }
             }

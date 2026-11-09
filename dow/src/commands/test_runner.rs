@@ -1,30 +1,11 @@
-// FrameworkTree
-// test_runner.rs
-// ├── enum TestRunStatus
-// ├── impl TestRunStatus
-// ├── from()
-// ├── struct TestOutput
-// ├── struct RunResult
-// ├── struct TaskTestCheck
-// ├── run()
-// ├── check_task_test()
-// ├── check_task_test_verbose()
-// ├── execute_target()
-// ├── execute_target_with_progress()
-// ├── failure_message()
-// ├── precondition_result()
-// ├── create_test_issues()
-// ├── failure_summary()
-// └── print_result()
-
 use super::test_adapters::{self, TestTarget};
 use super::test_config;
 use super::test_execution::{
     execute_plans_with_progress, TestFailure, TestOutcome, TestProgress, TestSummary,
 };
 use crate::cli::TestArgs;
-use crate::commands::issue::{create_issue_batch, IssueCreateRecord};
 use crate::core::doc_root;
+use crate::core::issue::{create_issue_batch, IssueCreateRecord};
 use crate::error::DowError;
 use crate::output;
 use serde::Serialize;

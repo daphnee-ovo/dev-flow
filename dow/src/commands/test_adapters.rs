@@ -48,8 +48,8 @@ pub(crate) fn build_plans(
             context
                 .test_entries
                 .iter()
-                .filter(|entry| !crate::commands::task::is_test_command(entry))
-                .map(|entry| crate::commands::task::strip_test_prefix(entry).to_string())
+                .filter(|entry| !crate::core::task::is_test_command(entry))
+                .map(|entry| crate::core::task::strip_test_prefix(entry).to_string())
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
@@ -141,12 +141,12 @@ fn build_task_plans(
 ) -> Result<Vec<TestPlan>, DowError> {
     let mut plans = Vec::new();
     for entry in context.test_entries {
-        if crate::commands::task::is_test_command(&entry) {
+        if crate::core::task::is_test_command(&entry) {
             plans.push(command_entry_plan(project_root, &entry));
             continue;
         }
 
-        let file = crate::commands::task::strip_test_prefix(&entry).to_string();
+        let file = crate::core::task::strip_test_prefix(&entry).to_string();
         let path = project_root.join(&file);
         if !path.exists() {
             plans.push(TestPlan {
@@ -196,7 +196,7 @@ fn build_task_plans(
 /// Plan for a `test` entry that is a shell command rather than a file path.
 /// The command runs verbatim in project_root; no adapter inference applies.
 fn command_entry_plan(project_root: &Path, entry: &str) -> TestPlan {
-    let command = crate::commands::task::strip_test_prefix(entry.trim()).trim();
+    let command = crate::core::task::strip_test_prefix(entry.trim()).trim();
     TestPlan {
         label: format!("command {}", command),
         command: command.to_string(),
@@ -642,7 +642,7 @@ fn extract_test_entries(lines: &[&str], task_line: usize) -> Vec<String> {
                 in_test = true;
             } else {
                 entries.extend(
-                    crate::commands::task::parse_inline_list(rest)
+                    crate::core::collections::parse_inline_list(rest)
                         .into_iter()
                         .map(|item| item.trim().trim_matches('\'').to_string()),
                 );
@@ -652,9 +652,9 @@ fn extract_test_entries(lines: &[&str], task_line: usize) -> Vec<String> {
 
         if in_test {
             let entry = if let Some(value) = line.strip_prefix("      - ") {
-                Some(crate::commands::task::parse_test_entry(value))
+                Some(crate::core::task::parse_test_entry(value))
             } else if line.starts_with("      -") {
-                Some(crate::commands::task::parse_test_entry(
+                Some(crate::core::task::parse_test_entry(
                     line.trim_start_matches("      - "),
                 ))
             } else {

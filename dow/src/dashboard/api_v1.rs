@@ -1,87 +1,3 @@
-// FrameworkTree
-// api_v1.rs
-// ├── build_v1_router()
-// ├── struct ApiErrorResponse
-// ├── enum ApiError
-// ├── impl ApiError
-// ├── into_response()
-// ├── struct DiscoveryResponse
-// ├── struct EndpointInfo
-// ├── handle_discovery()
-// ├── struct StatusResponse
-// ├── struct StatusPatchBody
-// ├── handle_get_status()
-// ├── get_status_data()
-// ├── handle_patch_status()
-// ├── patch_status()
-// ├── struct TaskListResponse
-// ├── struct TaskItemResponse
-// ├── struct TaskFilesResponse
-// ├── struct TaskListQuery
-// ├── struct TaskCreateBody
-// ├── struct TaskFilesInput
-// ├── struct TaskPatchBody
-// ├── handle_list_tasks()
-// ├── list_tasks()
-// ├── handle_create_task()
-// ├── create_task()
-// ├── handle_get_task()
-// ├── get_task()
-// ├── handle_patch_task()
-// ├── patch_task()
-// ├── handle_delete_task()
-// ├── delete_task()
-// ├── struct IssueListResponse
-// ├── struct IssueItemResponse
-// ├── struct IssueFilesResponse
-// ├── struct IssueListQuery
-// ├── struct IssueCreateBody
-// ├── default_issue_type()
-// ├── struct IssueFilesInput
-// ├── struct IssuePatchBody
-// ├── handle_list_issues()
-// ├── list_issues()
-// ├── handle_create_issue()
-// ├── create_issue()
-// ├── handle_get_issue()
-// ├── get_issue()
-// ├── handle_patch_issue()
-// ├── patch_issue()
-// ├── handle_delete_issue()
-// ├── delete_issue()
-// ├── struct DocsListResponse
-// ├── struct DocMetaResponse
-// ├── struct DocContentResponse
-// ├── struct DocPutBody
-// ├── handle_list_docs()
-// ├── handle_get_doc()
-// ├── handle_put_doc()
-// ├── struct ChangelogResponse
-// ├── struct ChangelogAddBody
-// ├── struct ChangelogAddResponse
-// ├── handle_get_changelog()
-// ├── handle_post_changelog()
-// ├── add_changelog_entry()
-// ├── struct VersionResponse
-// ├── handle_get_version()
-// ├── update_event()
-// ├── sse_event_from_broadcast()
-// ├── handle_sse_v1()
-// ├── mod tests
-// ├── lagged_broadcast_still_emits_full_invalidation_update()
-// ├── struct SseConnectionGuard
-// ├── impl SseConnectionGuard
-// ├── drop()
-// ├── struct IssueDetail
-// ├── get_all_issue_details()
-// ├── parse_issues_detail()
-// ├── extract_field_value()
-// ├── split_id_title_issue()
-// ├── parse_inline_list_api()
-// ├── remove_entry_from_content()
-// ├── update_frontmatter_nums()
-// └── update_issue_field()
-
 use std::convert::Infallible;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -99,8 +15,8 @@ use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
 
-use crate::commands::issue;
-use crate::commands::task::get_all_task_details;
+use crate::core::issue;
+use crate::core::task::get_all_task_details;
 use crate::core::{item_id, yaml};
 
 use super::server::AppState;
@@ -602,7 +518,7 @@ fn create_task(
     let object = body
         .as_object()
         .ok_or_else(|| ApiError::Validation("Expected a task object".to_string()))?;
-    let ids = crate::commands::task::create_task_from_json(object).map_err(|error| {
+    let ids = crate::core::task::create_task_from_json(object).map_err(|error| {
         if error.exit_code == 2 {
             ApiError::Validation(error.to_string())
         } else {
@@ -759,7 +675,7 @@ fn delete_task(doc_root: &Path, id: &str) -> Result<StatusCode, ApiError> {
         return Err(ApiError::NotFound(format!("Task {} not found", id)));
     }
 
-    let all_files = crate::commands::task::all_task_files_including_done(&task_dir);
+    let all_files = crate::core::task::all_task_files_including_done(&task_dir);
     for path in &all_files {
         if let Ok(content) = fs::read_to_string(path) {
             if !content.contains(&normalized) {

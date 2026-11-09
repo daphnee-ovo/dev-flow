@@ -1,53 +1,4 @@
-// FrameworkTree
-// reference_spec.rs
-// ├── enum InputValue
-// ├── enum FieldKind
-// ├── struct FieldSpec
-// ├── task_fields()
-// ├── issue_types()
-// ├── issue_severities()
-// ├── task_types()
-// ├── task_priorities()
-// ├── task_complexities()
-// ├── prd_spec()
-// ├── spec_spec()
-// ├── brainstorm_spec()
-// ├── changelog_spec()
-// ├── field_values()
-// ├── file_required_names()
-// ├── enum EntryPoint
-// ├── enum Problem
-// ├── struct InputIssue
-// ├── struct Contract
-// ├── enum ContractKind
-// ├── issue()
-// ├── task()
-// ├── impl Contract
-// ├── fields()
-// ├── id_format()
-// ├── id_pattern()
-// ├── style()
-// ├── accepts()
-// ├── field()
-// ├── schema_json()
-// ├── validate_input()
-// ├── input_from_json()
-// ├── validate_entry()
-// ├── format_issues()
-// ├── kind_problem()
-// ├── flag_name()
-// ├── join_path()
-// ├── expected_kind_text()
-// ├── input_text()
-// ├── convert_json()
-// ├── generated_json()
-// ├── enum SchemaStyle
-// └── field_schema_json()
-
-// dow/src/core/
-// ├── reference_spec.rs  -- Rule contracts generated at build time from
-//                         references/binary/.dev-doc/*.toml and *.md
-//
+// Rule contracts are generated at build time from references/binary/.dev-doc/.
 // The documents are parsed by dow/build.rs; this module only exposes the
 // generated constants. There is no runtime document parsing or fallback.
 
@@ -89,7 +40,6 @@ pub struct FieldSpec {
 
 include!(concat!(env!("OUT_DIR"), "/reference_spec_generated.rs"));
 
-
 pub fn task_fields() -> &'static [FieldSpec] {
     TASK_FIELDS
 }
@@ -115,7 +65,6 @@ pub fn task_complexities() -> &'static [&'static str] {
 }
 
 /// Field names that stored entries must contain to pass file validation.
-
 
 pub fn prd_spec() -> Value {
     generated_json(PRD_JSON, "PRD")
@@ -456,9 +405,12 @@ impl Contract {
                             .get(*property)
                             .and_then(Value::as_array)
                             .is_some_and(|values| {
-                                let paths = values.iter().filter_map(Value::as_str)
-                                    .map(str::to_owned).collect();
-                                !crate::commands::task::expand_file_list(paths).is_empty()
+                                let paths = values
+                                    .iter()
+                                    .filter_map(Value::as_str)
+                                    .map(str::to_owned)
+                                    .collect();
+                                !crate::core::collections::expand_file_list(paths).is_empty()
                             })
                     });
                     if has_scope {
@@ -510,7 +462,8 @@ fn input_text(input: &InputMap, field: &str) -> String {
     }
 }
 
-fn convert_json(field: &FieldSpec, value: &Value) -> Result<InputValue, Problem> {    match field.kind {
+fn convert_json(field: &FieldSpec, value: &Value) -> Result<InputValue, Problem> {
+    match field.kind {
         FieldKind::String | FieldKind::Enum => value
             .as_str()
             .map(|text| InputValue::Text(text.to_string()))

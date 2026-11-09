@@ -1,42 +1,3 @@
-// FrameworkTree
-// doctor.rs
-// ├── struct DoctorOutput
-// ├── run()
-// ├── doc_roots()
-// ├── prefix_for()
-// ├── check_doc_root()
-// ├── check_changelog()
-// ├── check_tasks()
-// ├── check_task_nums()
-// ├── check_legacy_test_scope()
-// ├── check_archive_test_column()
-// ├── check_issues()
-// ├── check_time_sync()
-// ├── check_phase_files()
-// ├── check_spec_ac()
-// ├── check_test_report()
-// ├── check_directories()
-// ├── check_gitignore()
-// ├── check_stale_root_files()
-// ├── check_legacy_doc_dir()
-// ├── run_auto_fix()
-// ├── fix_issue_file()
-// ├── fix_task_file()
-// ├── migrate_legacy_files()
-// ├── migrate_legacy_dir()
-// ├── frontmatter_title()
-// ├── content_body()
-// ├── find_date_in_name()
-// ├── extract_frontmatter_source()
-// ├── strip_frontmatter_source()
-// ├── insert_item_types()
-// ├── insert_fm_field()
-// ├── summarize_fixed()
-// └── print_human()
-
-// dow/src/commands/
-// ├── doctor.rs  -- dow doctor (merged check + validate + fix)
-//
 // Unified doctor command that merges logic from:
 // - check.rs: changelog, task completion, issue status, time sync, phase files, spec AC, task nums
 // - validate.rs: directory structure, file naming, gitignore
@@ -48,8 +9,8 @@
 // - [Task contract](../../references/binary/.dev-doc/task-spec.toml)
 
 use crate::cli::DoctorArgs;
-use crate::core::{doc_root, doc_validator, reference_spec, yaml};
 use crate::core::item_id::ItemKind;
+use crate::core::{doc_root, doc_validator, reference_spec, yaml};
 use crate::error::DowError;
 use crate::output;
 use serde::Serialize;
@@ -379,7 +340,7 @@ fn check_legacy_test_scope(doc_root: &Path, warnings: &mut Vec<String>) {
                 continue;
             }
             if let Ok(content) = fs::read_to_string(entry.path()) {
-                if crate::commands::task::has_legacy_test_scope(&content) {
+                if crate::core::task::has_legacy_test_scope(&content) {
                     warnings.push(format!(
                         "{}: tests declared under files (legacy layout); run `dow doctor --fix --global` to move them to a top-level test list",
                         name
@@ -502,8 +463,8 @@ fn check_time_sync(
 }
 
 fn check_phase_files(doc_root: &Path, phase: &str, mode: &str, warnings: &mut Vec<String>) {
-    let spec_required = phase == "SPEC"
-        || (mode != "fast" && matches!(phase, "TASK" | "DEV" | "TEST" | "DONE"));
+    let spec_required =
+        phase == "SPEC" || (mode != "fast" && matches!(phase, "TASK" | "DEV" | "TEST" | "DONE"));
     if spec_required && !doc_root.join("SPEC.md").exists() {
         warnings.push(format!("Phase is {} but SPEC.md is missing", phase));
     }
@@ -779,7 +740,7 @@ fn run_auto_fix(doc_root: &Path, global: bool) -> (Vec<String>, Vec<String>) {
                     let Ok(content) = fs::read_to_string(entry.path()) else {
                         continue;
                     };
-                    let Some(migrated) = crate::commands::task::migrate_legacy_test_scope(&content)
+                    let Some(migrated) = crate::core::task::migrate_legacy_test_scope(&content)
                     else {
                         continue;
                     };
@@ -889,7 +850,10 @@ fn fix_issue_file(path: &Path) -> (Vec<String>, Vec<String>) {
     if replaced > 0 {
         new_content = with_valid_types;
         needs_write = true;
-        fixed.push(format!("{}: replaced {} invalid type(s) with other", filename, replaced));
+        fixed.push(format!(
+            "{}: replaced {} invalid type(s) with other",
+            filename, replaced
+        ));
     }
 
     if needs_write {
@@ -1154,9 +1118,10 @@ fn find_date_in_name(name: &str) -> Option<String> {
         let candidate = &name[index..index + 10];
         if candidate.as_bytes()[4] == b'-'
             && candidate.as_bytes()[7] == b'-'
-            && candidate.chars().enumerate().all(|(offset, ch)| {
-                matches!(offset, 4 | 7) || ch.is_ascii_digit()
-            })
+            && candidate
+                .chars()
+                .enumerate()
+                .all(|(offset, ch)| matches!(offset, 4 | 7) || ch.is_ascii_digit())
         {
             return Some(candidate.to_string());
         }
@@ -1263,8 +1228,12 @@ fn replace_invalid_issue_types(content: &str) -> (String, usize) {
             in_item = true;
         }
         let trimmed = line.trim();
-        let value = trimmed.strip_prefix("- type:").or_else(|| trimmed.strip_prefix("- type："));
-        if in_item && value.is_some_and(|value| !reference_spec::issue_types().contains(&value.trim())) {
+        let value = trimmed
+            .strip_prefix("- type:")
+            .or_else(|| trimmed.strip_prefix("- type："));
+        if in_item
+            && value.is_some_and(|value| !reference_spec::issue_types().contains(&value.trim()))
+        {
             let indent = &line[..line.len() - line.trim_start().len()];
             out.push(format!("{}- type: other", indent));
             replaced += 1;
@@ -1273,7 +1242,9 @@ fn replace_invalid_issue_types(content: &str) -> (String, usize) {
         }
     }
     let mut result = out.join("\n");
-    if content.ends_with('\n') { result.push('\n'); }
+    if content.ends_with('\n') {
+        result.push('\n');
+    }
     (result, replaced)
 }
 
@@ -1312,7 +1283,10 @@ fn summarize_fixed(fixed: &[String], roots: &[PathBuf]) -> Vec<String> {
 
     let branches: Vec<String> = roots
         .iter()
-        .filter_map(|root| root.file_name().map(|name| name.to_string_lossy().to_string()))
+        .filter_map(|root| {
+            root.file_name()
+                .map(|name| name.to_string_lossy().to_string())
+        })
         .collect();
 
     let mut per_branch: BTreeMap<String, usize> = BTreeMap::new();
