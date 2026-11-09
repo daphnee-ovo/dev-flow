@@ -4,26 +4,21 @@
 use crate::cli::{
     TaskCommands, TaskCreateArgs, TaskListArgs, TaskRemoveArgs, TaskReopenArgs, TaskUpdateArgs,
 };
-use crate::core::collections::{apply_incremental, compact_file_list};
+use crate::core::collections::compact_file_list;
 use crate::core::input_validation::{invalid_json_error, ValidationErrors};
 use crate::core::task::{
-    all_task_files_including_done, count_tasks_in_content, extract_task_id, format_task_entry,
-    is_test_command, normalize_task_files, normalize_test_list, parse_task_detail,
-    parse_task_files_value, parse_task_num, report_task_issues, resolve_task_dir,
-    strip_test_prefix, update_frontmatter_nums, validate_task_create_map, write_task_batch,
-    TaskFiles, TaskFilesInput, TaskInput,
+    all_task_files_including_done, is_test_command, parse_task_detail, report_task_issues,
+    resolve_task_dir, strip_test_prefix, validate_task_create_map, write_task_batch, TaskFiles,
+    TaskInput, TaskUpdateInput,
 };
 use crate::core::test_execution::{TestOutcome, TestProgress};
-use crate::core::test_runner;
-use crate::core::{claim, doc_root, item_id, reference_spec, task_store};
+use crate::core::{item_id, reference_spec};
 use crate::error::DowError;
 use crate::output;
-use chrono::Local;
 use serde::Serialize;
 use serde_json::Value;
 use std::fs;
 use std::io::{self, Read as _, Write as _};
-use std::path::{Path, PathBuf};
 
 // ─── Data Structures ─────────────────────────────────────────────────────────
 
@@ -53,15 +48,6 @@ struct TaskShowOutput {
     files: Option<TaskFiles>,
     #[serde(skip_serializing_if = "Option::is_none")]
     test: Option<Vec<String>>,
-}
-
-#[derive(Serialize)]
-struct ReopenImpact {
-    id: String,
-    title: String,
-    file: String,
-    confirm_token: String,
-    message: String,
 }
 
 // ─── Brace Expansion ─────────────────────────────────────────────────────────
@@ -205,96 +191,11 @@ fn read_stdin_if_available() -> Option<String> {
 
 // ─── Update ─────────────────────────────────────────────────────────────────
 
-#[derive(Default)]
-struct TaskUpdateInput {
-    title: Option<String>,
-    task_type: Option<String>,
-    priority: Option<String>,
-    refs: Option<String>,
-    files: Option<TaskFilesInput>,
-    test: Option<Vec<String>>,
-    depends_on: Option<Vec<String>>,
-    parallel: Option<bool>,
-    complexity: Option<String>,
-    done_when: Option<Vec<String>>,
-}
-
 fn update(args: TaskUpdateArgs) -> Result<i32, DowError> {
     let id = args.id.clone();
-    let mut input = resolve_update_input(args)?;
-
-    if let Some(files) = input.files.as_mut() {
-        normalize_task_files(files);
-    }
-
-    let task_dir = resolve_task_dir()?;
-    let all_files = all_task_files_including_done(&task_dir);
-
-    // Find the task
-    for path in &all_files {
-        let filename = path.file_name().unwrap().to_string_lossy().to_string();
-        if let Ok(content) = fs::read_to_string(path) {
-            if let Some(detail) = parse_task_detail(&content, &id, &filename) {
-                if detail.status == "done" {
-                    return Err(DowError::new(
-                        format!("cannot update completed task {} (use 'reopen' first)", id),
-                        1,
-                    ));
-                }
-
-                // Merge (array fields use incremental logic)
-                let new_files_modify =
-                    match input.files.as_ref().and_then(|files| files.modify.clone()) {
-                        Some(values) => apply_incremental(values, detail.files.modify),
-                        None => detail.files.modify,
-                    };
-                let new_files_create =
-                    match input.files.as_ref().and_then(|files| files.create.clone()) {
-                        Some(values) => apply_incremental(values, detail.files.create),
-                        None => detail.files.create,
-                    };
-                if input.files.is_some()
-                    && new_files_modify.is_empty()
-                    && new_files_create.is_empty()
-                {
-                    return Err(DowError::new(
-                        "task update cannot remove the last files.create/files.modify path",
-                        2,
-                    ));
-                }
-
-                let merged = TaskInput {
-                    title: input.title.clone().unwrap_or(detail.title),
-                    r#type: input.task_type.clone().unwrap_or(detail.r#type),
-                    priority: input.priority.clone().unwrap_or(detail.priority),
-                    refs: input.refs.clone().unwrap_or(detail.refs),
-                    files_modify: new_files_modify,
-                    files_create: new_files_create,
-                    test: match input.test.clone() {
-                        Some(values) => apply_incremental(normalize_test_list(values), detail.test),
-                        None => detail.test,
-                    },
-                    depends_on: match input.depends_on.clone() {
-                        Some(values) => apply_incremental(values, detail.depends_on),
-                        None => detail.depends_on,
-                    },
-                    parallel: input.parallel.unwrap_or(detail.parallel),
-                    complexity: input.complexity.clone().unwrap_or(detail.complexity),
-                    done_when: match input.done_when.clone() {
-                        Some(values) => apply_incremental(values, detail.done_when),
-                        None => detail.done_when,
-                    },
-                };
-
-                let new_content = replace_task_entry_in_content(&content, &id, &merged);
-                fs::write(path, &new_content)
-                    .map_err(|e| DowError::new(format!("cannot write task file: {}", e), 1))?;
-                return Ok(0);
-            }
-        }
-    }
-
-    Err(DowError::new(format!("task {} not found", id), 1))
+    let input = resolve_update_input(args)?;
+    crate::core::task::update_task(&id, input)?;
+    Ok(0)
 }
 
 fn resolve_update_input(args: TaskUpdateArgs) -> Result<TaskUpdateInput, DowError> {
@@ -333,380 +234,31 @@ fn resolve_update_input(args: TaskUpdateArgs) -> Result<TaskUpdateInput, DowErro
         cli_input
     };
 
-    if input.is_empty() && errors.len() == 0 {
-        errors.push(
-            "no fields to update; provide at least one of title, type, priority, refs, files, test, depends_on, parallel, complexity, or done_when",
-        );
-    }
-    if !input.is_empty() {
-        let issues = contract.validate_input(&input, reference_spec::EntryPoint::Update);
-        report_task_issues(&contract, "", &input, &issues, &mut errors);
-    }
-
-    let files = match input.get("files") {
-        Some(reference_spec::InputValue::Raw(raw)) => {
-            match serde_json::from_str::<Value>(raw.as_str()) {
-                Ok(value) => parse_task_files_value(&value, "files", &mut errors),
-                Err(error) => {
-                    errors.push(format!(
-                        "files: invalid JSON at line {}, column {}: {}",
-                        error.line(),
-                        error.column(),
-                        error
-                    ));
-                    None
-                }
-            }
-        }
-        _ => None,
-    };
-
-    errors.finish(
-        "task update",
-        "provide a JSON object or CLI fields; run 'dow task schema' for task field names and types",
-    )?;
-
-    Ok(TaskUpdateInput {
-        title: option_text(&input, "title"),
-        task_type: option_text(&input, "type"),
-        priority: option_text(&input, "priority"),
-        refs: option_text(&input, "refs"),
-        files,
-        test: option_values(&input, "test"),
-        depends_on: option_values(&input, "depends_on"),
-        parallel: match input.get("parallel") {
-            Some(reference_spec::InputValue::Bool(value)) => Some(*value),
-            _ => None,
-        },
-        complexity: option_text(&input, "complexity"),
-        done_when: option_values(&input, "done_when"),
-    })
-}
-
-fn option_text(input: &reference_spec::InputMap, field: &str) -> Option<String> {
-    match input.get(field) {
-        Some(reference_spec::InputValue::Text(value)) => Some(value.clone()),
-        _ => None,
-    }
-}
-
-fn option_values(input: &reference_spec::InputMap, field: &str) -> Option<Vec<String>> {
-    match input.get(field) {
-        Some(reference_spec::InputValue::Values(values)) => Some(values.clone()),
-        _ => None,
-    }
-}
-
-fn replace_task_entry_in_content(content: &str, target_id: &str, task: &TaskInput) -> String {
-    let lines: Vec<&str> = content.lines().collect();
-    let mut result = Vec::new();
-    let mut i = 0;
-
-    while i < lines.len() {
-        let line = lines[i];
-        if let Some(id) = extract_task_id(line) {
-            if id == target_id {
-                // Write the updated entry
-                let entry = format_task_entry(&id, task);
-                result.push(entry.trim_end().to_string());
-                // Skip old sub-fields
-                i += 1;
-                while i < lines.len() {
-                    let sub = lines[i].trim();
-                    if sub.starts_with("- [ ]") || sub.starts_with("- [x]") || sub.is_empty() {
-                        break;
-                    }
-                    i += 1;
-                }
-                continue;
-            }
-        }
-        result.push(line.to_string());
-        i += 1;
-    }
-
-    let mut out = result.join("\n");
-    if content.ends_with('\n') && !out.ends_with('\n') {
-        out.push('\n');
-    }
-    out
+    crate::core::task::parse_task_update_input(&input, errors)
 }
 
 // ─── Remove ─────────────────────────────────────────────────────────────────
 
-#[derive(Serialize)]
-struct RemoveImpact {
-    id: String,
-    title: String,
-    renumber: Vec<RenumberEntry>,
-    depends_on_updates: Vec<String>,
-    confirm_token: String,
-    command: String,
-}
-
-#[derive(Serialize)]
-struct RenumberEntry {
-    from: String,
-    to: String,
-}
-
 fn remove(args: TaskRemoveArgs, human: bool) -> Result<i32, DowError> {
-    let id = &args.id;
-    let task_dir = resolve_task_dir()?;
-    let all_files = task_store::iter_task_files(&task_dir);
-
-    // Find target task — must be pending
-    let mut found_file: Option<PathBuf> = None;
-    let mut found_title = String::new();
-    let mut target_num: Option<usize> = None;
-
-    for path in &all_files {
-        if let Ok(content) = fs::read_to_string(path) {
-            if content.contains(&format!("- [ ] {}:", id)) {
-                found_file = Some(path.clone());
-                for line in content.lines() {
-                    if line.contains(&format!("- [ ] {}:", id)) {
-                        let after_id = line.split(':').skip(1).collect::<Vec<_>>().join(":");
-                        found_title = after_id.trim().to_string();
-                        break;
-                    }
+    if let Some(impact) = crate::core::task::remove_task(&args.id, args.confirm.as_deref())? {
+        if human {
+            println!("[dev-flow] Remove impact for {}", impact.id);
+            println!("  title: {}", impact.title);
+            if !impact.renumber.is_empty() {
+                println!("  renumber:");
+                for r in &impact.renumber {
+                    println!("    {} → {}", r.from, r.to);
                 }
-                target_num = parse_task_num(id);
-                break;
             }
+            if !impact.depends_on_updates.is_empty() {
+                println!("  depends_on updates: {:?}", impact.depends_on_updates);
+            }
+            println!("  confirm: {}", impact.command);
+        } else {
+            output::print_json(&impact);
         }
     }
-
-    let file_path = match found_file {
-        Some(p) => p,
-        None => return Err(DowError::new(format!("pending task {} not found", id), 1)),
-    };
-    let target_num = target_num.unwrap_or(0);
-
-    // Collect all task IDs with higher numbers (they'll be renumbered)
-    let all_files_full = all_task_files_including_done(&task_dir);
-    let mut higher_ids: Vec<usize> = Vec::new();
-    let mut deps_affected: Vec<String> = Vec::new();
-
-    for path in &all_files_full {
-        if let Ok(content) = fs::read_to_string(path) {
-            for line in content.lines() {
-                if let Some(tid) = extract_task_id(line) {
-                    if let Some(num) = parse_task_num(&tid) {
-                        if num > target_num {
-                            higher_ids.push(num);
-                        }
-                    }
-                }
-                // Check depends_on references to target
-                if line.contains("depends_on:") && line.contains(id) {
-                    if let Some(tid) = find_owning_task_id(&content, line) {
-                        if !deps_affected.contains(&tid) {
-                            deps_affected.push(tid);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    higher_ids.sort();
-    higher_ids.dedup();
-
-    let renumber: Vec<RenumberEntry> = higher_ids
-        .iter()
-        .map(|&n| RenumberEntry {
-            from: format!("TASK-T{:03}", n),
-            to: format!("TASK-T{:03}", n - 1),
-        })
-        .collect();
-
-    match args.confirm {
-        None => {
-            let token = generate_trm_token(id);
-            let impact = RemoveImpact {
-                id: id.to_string(),
-                title: found_title,
-                renumber,
-                depends_on_updates: deps_affected,
-                confirm_token: token.clone(),
-                command: format!("dow task remove {} --confirm {}", id, token),
-            };
-            if human {
-                println!("[dev-flow] Remove impact for {}", id);
-                println!("  title: {}", impact.title);
-                if !impact.renumber.is_empty() {
-                    println!("  renumber:");
-                    for r in &impact.renumber {
-                        println!("    {} → {}", r.from, r.to);
-                    }
-                }
-                if !impact.depends_on_updates.is_empty() {
-                    println!("  depends_on updates: {:?}", impact.depends_on_updates);
-                }
-                println!("  confirm: {}", impact.command);
-            } else {
-                output::print_json(&impact);
-            }
-            Ok(0)
-        }
-        Some(ref token) => {
-            if !token.starts_with("TRM-") || token.len() != 10 {
-                return Err(DowError::new(
-                    "invalid confirmation token format (expected TRM-xxxxxx)",
-                    2,
-                ));
-            }
-            let expected = generate_trm_token(id);
-            if token != &expected {
-                return Err(DowError::new("confirmation token mismatch", 1));
-            }
-
-            // 1. Remove the task entry from its file
-            let content = fs::read_to_string(&file_path)
-                .map_err(|e| DowError::new(format!("cannot read file: {}", e), 1))?;
-            let new_content = remove_task_entry(&content, id);
-
-            // Update nums in frontmatter
-            let new_count = count_tasks_in_content(&new_content);
-            let new_content = update_frontmatter_nums(&new_content, new_count);
-
-            if new_count == 0 {
-                fs::remove_file(&file_path)
-                    .map_err(|e| DowError::new(format!("cannot delete file: {}", e), 1))?;
-            } else {
-                fs::write(&file_path, &new_content)
-                    .map_err(|e| DowError::new(format!("cannot write file: {}", e), 1))?;
-            }
-
-            // 2. Purge deleted ID from depends_on in all files, then renumber
-            //    Use two-phase replacement to avoid cascade (T003→T002→T001)
-            for path in &all_files_full {
-                if let Ok(mut content) = fs::read_to_string(path) {
-                    let mut changed = false;
-
-                    // Remove references to the deleted task from depends_on
-                    let removed_pattern = format!("\"{}\"", id);
-                    if content.contains(&removed_pattern) {
-                        content = purge_id_from_depends_on(&content, id);
-                        changed = true;
-                    }
-
-                    // Phase 1: high→placeholder (reverse to avoid overwrite)
-                    for &n in higher_ids.iter().rev() {
-                        let old_id = format!("TASK-T{:03}", n);
-                        let placeholder = format!("TASK-T__{}__", n);
-                        if content.contains(&old_id) {
-                            content = content.replace(&old_id, &placeholder);
-                            changed = true;
-                        }
-                    }
-                    // Phase 2: placeholder→final
-                    for &n in &higher_ids {
-                        let placeholder = format!("TASK-T__{}__", n);
-                        let new_id = format!("TASK-T{:03}", n - 1);
-                        content = content.replace(&placeholder, &new_id);
-                    }
-
-                    if changed {
-                        fs::write(path, &content)
-                            .map_err(|e| DowError::new(format!("cannot write file: {}", e), 1))?;
-                    }
-                }
-            }
-
-            Ok(0)
-        }
-    }
-}
-
-fn remove_task_entry(content: &str, target_id: &str) -> String {
-    let lines: Vec<&str> = content.lines().collect();
-    let mut result = Vec::new();
-    let mut i = 0;
-
-    while i < lines.len() {
-        let line = lines[i];
-        if let Some(id) = extract_task_id(line) {
-            if id == target_id {
-                // Skip entire entry (header + sub-fields)
-                i += 1;
-                while i < lines.len() {
-                    let sub = lines[i].trim();
-                    if sub.starts_with("- [ ]") || sub.starts_with("- [x]") || sub.is_empty() {
-                        break;
-                    }
-                    i += 1;
-                }
-                // Skip trailing blank line
-                if i < lines.len() && lines[i].trim().is_empty() {
-                    i += 1;
-                }
-                continue;
-            }
-        }
-        result.push(line.to_string());
-        i += 1;
-    }
-
-    let mut out = result.join("\n");
-    if content.ends_with('\n') && !out.ends_with('\n') {
-        out.push('\n');
-    }
-    out
-}
-
-fn purge_id_from_depends_on(content: &str, removed_id: &str) -> String {
-    content
-        .lines()
-        .map(|line| {
-            if !line.contains("depends_on:") || !line.contains(removed_id) {
-                return line.to_string();
-            }
-            // Parse the inline list and remove the target ID
-            if let Some(bracket_start) = line.find('[') {
-                if let Some(bracket_end) = line.find(']') {
-                    let prefix = &line[..bracket_start + 1];
-                    let inner = &line[bracket_start + 1..bracket_end];
-                    let items: Vec<&str> = inner
-                        .split(',')
-                        .map(|s| s.trim())
-                        .filter(|s| {
-                            let unquoted = s.trim_matches('"');
-                            unquoted != removed_id
-                        })
-                        .collect();
-                    return format!("{}{}]", prefix, items.join(", "));
-                }
-            }
-            line.to_string()
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-fn find_owning_task_id(content: &str, target_line: &str) -> Option<String> {
-    let mut current_id: Option<String> = None;
-    for line in content.lines() {
-        if let Some(id) = extract_task_id(line) {
-            current_id = Some(id);
-        }
-        if line == target_line {
-            return current_id;
-        }
-    }
-    None
-}
-
-fn generate_trm_token(id: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let today = Local::now().format("%Y-%m-%d").to_string();
-    let input = format!("TRM:{}:{}", id, today);
-    let mut hasher = Sha256::new();
-    hasher.update(input.as_bytes());
-    let hash = hasher.finalize();
-    let hex = format!("{:x}", hash);
-    format!("TRM-{}", &hex[..6])
+    Ok(0)
 }
 
 // ─── List ────────────────────────────────────────────────────────────────────
@@ -883,12 +435,6 @@ fn compact_test_list(items: Vec<String>) -> Vec<String> {
 
 // ─── Done ────────────────────────────────────────────────────────────────────
 
-struct DoneResult {
-    has_tests: bool,
-    completed: bool,
-    exit_code: i32,
-}
-
 fn done_multi(ids: &[String], verbose: bool) -> Result<i32, DowError> {
     if ids.is_empty() {
         return Err(DowError::new("dow task done requires at least one ID", 2));
@@ -897,7 +443,10 @@ fn done_multi(ids: &[String], verbose: bool) -> Result<i32, DowError> {
     let mut statuses = Vec::with_capacity(ids.len());
     let mut had_tests = false;
     for id in ids {
-        let result = done_single(id, verbose)?;
+        let mut output_needs_newline = false;
+        let result = crate::core::task::done_single(id, verbose, |progress| {
+            print_verbose_test_progress(id, &mut output_needs_newline, progress)
+        })?;
         had_tests |= result.has_tests;
         statuses.push((id.as_str(), result.completed));
         if !result.completed {
@@ -908,62 +457,11 @@ fn done_multi(ids: &[String], verbose: bool) -> Result<i32, DowError> {
         }
     }
 
-    // Auto-revoke claims for completed tasks
-    let doc_root_path = doc_root::resolve(crate::core::DOC_DIR);
-    for id in ids {
-        let normalized = item_id::normalize_short(id);
-        let _ = claim::revoke_claims(&doc_root_path, Some(&normalized));
-    }
-
     if verbose {
         print_task_done_summary(&statuses, had_tests);
     }
 
     Ok(0)
-}
-
-fn done_single(id: &str, verbose: bool) -> Result<DoneResult, DowError> {
-    let task_dir = resolve_task_dir()?;
-    let all_files = task_store::iter_task_files(&task_dir);
-
-    for path in &all_files {
-        if let Ok(content) = fs::read_to_string(path) {
-            if content.contains(&format!("- [ ] {}:", id)) {
-                let test_check = if verbose {
-                    let mut output_needs_newline = false;
-                    Some(test_runner::check_task_test_verbose(id, |progress| {
-                        print_verbose_test_progress(id, &mut output_needs_newline, progress)
-                    }))
-                } else {
-                    test_runner::check_task_test(id)?;
-                    None
-                };
-
-                if let Some(check) = &test_check {
-                    if !check.passed {
-                        return Ok(DoneResult {
-                            has_tests: check.has_tests,
-                            completed: false,
-                            exit_code: check.exit_code,
-                        });
-                    }
-                }
-
-                let new_content =
-                    content.replace(&format!("- [ ] {}:", id), &format!("- [x] {}:", id));
-
-                atomic_write(path, &new_content)?;
-
-                return Ok(DoneResult {
-                    has_tests: test_check.map(|check| check.has_tests).unwrap_or(false),
-                    completed: true,
-                    exit_code: 0,
-                });
-            }
-        }
-    }
-
-    Err(DowError::new(format!("pending task {} not found", id), 1))
 }
 
 fn print_verbose_test_progress(
@@ -1043,144 +541,23 @@ fn print_task_done_summary(statuses: &[(&str, bool)], had_tests: bool) {
     let _ = stdout.flush();
 }
 
-fn atomic_write(path: &Path, content: &str) -> Result<(), DowError> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| DowError::new("cannot determine task file directory", 1))?;
-    let filename = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("task");
-    let suffix = format!(
-        "{}-{}-{}",
-        std::process::id(),
-        chrono::Local::now()
-            .timestamp_nanos_opt()
-            .unwrap_or_default(),
-        filename
-    );
-    let temp_path = parent.join(format!(".dow-task-{}.tmp", suffix));
-
-    if let Err(error) = fs::write(&temp_path, content) {
-        return Err(DowError::new(
-            format!("cannot write task file: {}", error),
-            1,
-        ));
-    }
-
-    if let Err(error) = fs::rename(&temp_path, path) {
-        let _ = fs::remove_file(&temp_path);
-        return Err(DowError::new(
-            format!("cannot write task file: {}", error),
-            1,
-        ));
-    }
-    Ok(())
-}
-
 // ─── Reopen ──────────────────────────────────────────────────────────────────
 
 fn reopen(args: TaskReopenArgs, human: bool) -> Result<i32, DowError> {
-    let task_dir = resolve_task_dir()?;
-    let id = &args.id;
-
-    // Find the task in done files or active files
-    let all_files = all_task_files_including_done(&task_dir);
-    let mut found_file: Option<PathBuf> = None;
-    let mut found_title = String::new();
-
-    for path in &all_files {
-        if let Ok(content) = fs::read_to_string(path) {
-            if content.contains(&format!("- [x] {}:", id)) {
-                found_file = Some(path.clone());
-                // Extract title
-                for line in content.lines() {
-                    if line.contains(&format!("- [x] {}:", id)) {
-                        let after_id = line.split(':').skip(1).collect::<Vec<_>>().join(":");
-                        found_title = after_id.trim().to_string();
-                        break;
-                    }
-                }
-                break;
-            }
+    if let Some(impact) = crate::core::task::reopen_task(&args.id, args.confirm.as_deref())? {
+        if human {
+            println!("[dev-flow] Reopen impact for {}", impact.id);
+            println!("  title: {}", impact.title);
+            println!("  file: {}", impact.file);
+            println!(
+                "  confirm: dow task reopen {} --confirm {}",
+                impact.id, impact.confirm_token
+            );
+        } else {
+            output::print_json(&impact);
         }
     }
-
-    let file_path = match found_file {
-        Some(p) => p,
-        None => return Err(DowError::new(format!("completed task {} not found", id), 1)),
-    };
-
-    let filename = file_path.file_name().unwrap().to_string_lossy().to_string();
-
-    match args.confirm {
-        None => {
-            // Generate TRO token and output impact info
-            let token = generate_tro_token(id);
-            let impact = ReopenImpact {
-                id: id.to_string(),
-                title: found_title,
-                file: filename,
-                confirm_token: token.clone(),
-                message: format!("To reopen, run: dow task reopen {} --confirm {}", id, token),
-            };
-            if human {
-                println!("[dev-flow] Reopen impact for {}", id);
-                println!("  title: {}", impact.title);
-                println!("  file: {}", impact.file);
-                println!(
-                    "  confirm: dow task reopen {} --confirm {}",
-                    id, impact.confirm_token
-                );
-            } else {
-                output::print_json(&impact);
-            }
-            Ok(0)
-        }
-        Some(ref token) => {
-            // Verify token format
-            if !token.starts_with("TRO-") || token.len() != 10 {
-                return Err(DowError::new(
-                    "invalid confirmation token format (expected TRO-xxxxxx)",
-                    2,
-                ));
-            }
-
-            // Verify token matches
-            let expected = generate_tro_token(id);
-            if token != &expected {
-                return Err(DowError::new("confirmation token mismatch", 1));
-            }
-
-            // Perform reopen: change [x] back to [ ]
-            let content = fs::read_to_string(&file_path)
-                .map_err(|e| DowError::new(format!("cannot read file: {}", e), 1))?;
-            let new_content = content.replace(&format!("- [x] {}:", id), &format!("- [ ] {}:", id));
-            fs::write(&file_path, &new_content)
-                .map_err(|e| DowError::new(format!("cannot write file: {}", e), 1))?;
-
-            // If file has done_ prefix, remove it
-            if filename.starts_with("done_") {
-                let new_name = filename.strip_prefix("done_").unwrap();
-                let new_path = task_dir.join(new_name);
-                fs::rename(&file_path, &new_path)
-                    .map_err(|e| DowError::new(format!("cannot rename file: {}", e), 1))?;
-            }
-
-            Ok(0)
-        }
-    }
-}
-
-fn generate_tro_token(id: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let today = Local::now().format("%Y-%m-%d").to_string();
-    let input = format!("TRO:{}:{}", id, today);
-    let mut hasher = Sha256::new();
-    hasher.update(input.as_bytes());
-    let hash = hasher.finalize();
-    let hex = format!("{:x}", hash);
-    format!("TRO-{}", &hex[..6])
+    Ok(0)
 }
 
 // ─── Schema ──────────────────────────────────────────────────────────────────

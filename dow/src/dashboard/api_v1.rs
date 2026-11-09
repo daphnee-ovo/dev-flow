@@ -36,6 +36,14 @@ pub fn build_v1_router() -> Router<AppState> {
         .route("/tasks/{id}", get(handle_get_task))
         .route("/tasks/{id}", patch(handle_patch_task))
         .route("/tasks/{id}", delete(handle_delete_task))
+        .route(
+            "/tasks/{id}/remove-preview",
+            get(handle_task_remove_preview),
+        )
+        .route(
+            "/tasks/{id}/reopen-preview",
+            get(handle_task_reopen_preview),
+        )
         // Issues
         .route("/issues", get(handle_list_issues))
         .route("/issues", post(handle_create_issue))
@@ -147,9 +155,19 @@ async fn handle_discovery() -> Json<DiscoveryResponse> {
                 description: "Update task",
             },
             EndpointInfo {
+                method: "GET",
+                path: "/api/v1/tasks/:id/reopen-preview",
+                description: "Preview task reopening",
+            },
+            EndpointInfo {
+                method: "GET",
+                path: "/api/v1/tasks/:id/remove-preview",
+                description: "Preview task removal",
+            },
+            EndpointInfo {
                 method: "DELETE",
                 path: "/api/v1/tasks/:id",
-                description: "Delete task",
+                description: "Delete task with a confirmation token",
             },
             EndpointInfo {
                 method: "GET",
@@ -386,35 +404,6 @@ struct TaskListQuery {
     complexity: Option<String>,
 }
 
-#[derive(Deserialize, Default)]
-#[serde(deny_unknown_fields)]
-struct TaskFilesInput {
-    #[serde(default)]
-    create: Vec<String>,
-    #[serde(default)]
-    modify: Vec<String>,
-}
-
-#[derive(Deserialize)]
-struct TaskPatchBody {
-    status: Option<String>,
-    #[allow(dead_code)]
-    title: Option<String>,
-    r#type: Option<String>,
-    priority: Option<String>,
-    complexity: Option<String>,
-    #[allow(dead_code)]
-    refs: Option<String>,
-    #[allow(dead_code)]
-    files: Option<TaskFilesInput>,
-    #[allow(dead_code)]
-    test: Option<Vec<String>>,
-    #[allow(dead_code)]
-    depends_on: Option<Vec<String>>,
-    #[allow(dead_code)]
-    done_when: Option<Vec<String>>,
-}
-
 async fn handle_list_tasks(
     State(state): State<AppState>,
     Query(query): Query<TaskListQuery>,
@@ -607,7 +596,7 @@ fn get_task(doc_root: &Path, id: &str) -> Result<TaskItemResponse, ApiError> {
 async fn handle_patch_task(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<String>,
-    Json(body): Json<TaskPatchBody>,
+    Json(body): Json<serde_json::Value>,
 ) -> Result<Json<TaskItemResponse>, ApiError> {
     let doc_root = state.doc_root.clone();
     tokio::task::spawn_blocking(move || patch_task(&doc_root, &id, body))
@@ -619,91 +608,106 @@ async fn handle_patch_task(
 fn patch_task(
     doc_root: &Path,
     id: &str,
-    body: TaskPatchBody,
+    body: serde_json::Value,
 ) -> Result<TaskItemResponse, ApiError> {
     let normalized = item_id::normalize_full(id);
-
-    // Handle status transitions
-    if let Some(ref status) = body.status {
+    let object = body
+        .as_object()
+        .ok_or_else(|| ApiError::Validation("Expected a task object".to_string()))?;
+    if let Some(status) = object.get("status") {
+        if object.keys().any(|key| key != "status" && key != "confirm") {
+            return Err(ApiError::Validation(
+                "Update fields and status in separate requests".to_string(),
+            ));
+        }
         match status.as_str() {
-            "done" => {
-                super::server::task_done(doc_root, &normalized).map_err(ApiError::Validation)?;
+            Some("done") if !object.contains_key("confirm") => {
+                crate::core::task::done_single(&normalized, false, |_| {})
+                    .map_err(task_api_error)?;
             }
-            "pending" => {
-                super::server::task_reopen(doc_root, &normalized).map_err(ApiError::Validation)?;
+            Some("pending") => {
+                let token = object
+                    .get("confirm")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or_else(|| {
+                        ApiError::Validation(
+                            "Preview reopening and provide its confirmation token".to_string(),
+                        )
+                    })?;
+                crate::core::task::reopen_task(&normalized, Some(token)).map_err(task_api_error)?;
             }
             other => {
                 return Err(ApiError::Validation(format!(
-                    "Invalid status '{}'. Use 'done' or 'pending'",
+                    "Invalid task status request: {:?}. Use 'done' or 'pending'",
                     other
                 )));
             }
         }
-    }
-
-    // Handle field updates
-    if let Some(ref priority) = body.priority {
-        super::server::task_update_field(doc_root, &normalized, "priority", priority)
-            .map_err(ApiError::Validation)?;
-    }
-    if let Some(ref ty) = body.r#type {
-        super::server::task_update_field(doc_root, &normalized, "type", ty)
-            .map_err(ApiError::Validation)?;
-    }
-    if let Some(ref complexity) = body.complexity {
-        super::server::task_update_field(doc_root, &normalized, "complexity", complexity)
-            .map_err(ApiError::Validation)?;
+    } else {
+        crate::core::task::update_task_from_json(&normalized, object).map_err(task_api_error)?;
     }
 
     get_task(doc_root, &normalized)
 }
 
 async fn handle_delete_task(
-    State(state): State<AppState>,
     AxumPath(id): AxumPath<String>,
+    Query(query): Query<TaskConfirmation>,
 ) -> Result<StatusCode, ApiError> {
-    let doc_root = state.doc_root.clone();
-    tokio::task::spawn_blocking(move || delete_task(&doc_root, &id))
+    tokio::task::spawn_blocking(move || delete_task(&id, query.confirm.as_deref()))
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?
 }
 
-fn delete_task(doc_root: &Path, id: &str) -> Result<StatusCode, ApiError> {
+#[derive(Deserialize)]
+struct TaskConfirmation {
+    confirm: Option<String>,
+}
+
+fn task_api_error(error: crate::error::DowError) -> ApiError {
+    if error.message.contains("not found") {
+        ApiError::NotFound(error.to_string())
+    } else if error.exit_code == 2
+        || error.message.contains("confirmation token")
+        || error.message.contains("cannot update completed")
+    {
+        ApiError::Validation(error.to_string())
+    } else {
+        ApiError::Internal(error.to_string())
+    }
+}
+
+async fn handle_task_remove_preview(
+    AxumPath(id): AxumPath<String>,
+) -> Result<Json<crate::core::task::RemoveImpact>, ApiError> {
+    let id = item_id::normalize_full(&id);
+    tokio::task::spawn_blocking(move || crate::core::task::remove_task(&id, None))
+        .await
+        .map_err(|error| ApiError::Internal(error.to_string()))?
+        .map_err(task_api_error)?
+        .map(Json)
+        .ok_or_else(|| ApiError::Internal("Task removal preview unavailable".to_string()))
+}
+
+async fn handle_task_reopen_preview(
+    AxumPath(id): AxumPath<String>,
+) -> Result<Json<crate::core::task::ReopenImpact>, ApiError> {
+    let id = item_id::normalize_full(&id);
+    tokio::task::spawn_blocking(move || crate::core::task::reopen_task(&id, None))
+        .await
+        .map_err(|error| ApiError::Internal(error.to_string()))?
+        .map_err(task_api_error)?
+        .map(Json)
+        .ok_or_else(|| ApiError::Internal("Task reopen preview unavailable".to_string()))
+}
+
+fn delete_task(id: &str, confirm: Option<&str>) -> Result<StatusCode, ApiError> {
     let normalized = item_id::normalize_full(id);
-    let task_dir = doc_root.join("task");
-    if !task_dir.is_dir() {
-        return Err(ApiError::NotFound(format!("Task {} not found", id)));
-    }
-
-    let all_files = crate::core::task::all_task_files_including_done(&task_dir);
-    for path in &all_files {
-        if let Ok(content) = fs::read_to_string(path) {
-            if !content.contains(&normalized) {
-                continue;
-            }
-
-            let new_content = remove_entry_from_content(&content, &normalized);
-            if new_content == content {
-                continue;
-            }
-
-            let has_items = new_content.lines().any(|l| {
-                let t = l.trim();
-                t.starts_with("- [ ]") || t.starts_with("- [x]")
-            });
-
-            if !has_items {
-                let _ = fs::remove_file(path);
-            } else {
-                let updated = update_frontmatter_nums(&new_content);
-                fs::write(path, updated).map_err(|e| ApiError::Internal(e.to_string()))?;
-            }
-
-            return Ok(StatusCode::NO_CONTENT);
-        }
-    }
-
-    Err(ApiError::NotFound(format!("Task {} not found", id)))
+    let token = confirm.ok_or_else(|| {
+        ApiError::Validation("Preview removal and provide its confirmation token".to_string())
+    })?;
+    crate::core::task::remove_task(&normalized, Some(token)).map_err(task_api_error)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ─── Issues ──────────────────────────────────────────────────────────────────

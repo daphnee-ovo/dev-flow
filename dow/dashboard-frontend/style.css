@@ -997,6 +997,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 .confirm-modal-message {
+  white-space: pre-line;
   font-size: 13px;
   color: var(--color-text-muted);
   line-height: 1.6;

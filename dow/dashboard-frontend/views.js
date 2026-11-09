@@ -71,7 +71,7 @@ async function performAction(url, { successMsg, body, method } = {}) {
       opts.body = JSON.stringify(body);
     }
     const resp = await fetch(url, opts);
-    const data = await resp.json();
+    const data = resp.status === 204 ? {} : await resp.json();
     if (!resp.ok) {
       showToast(data.message || data.error || 'Action failed', 'error');
       return false;
@@ -397,7 +397,8 @@ function renderTasks(data) {
         <div class="detail-actions">
           ${t.status === 'done'
             ? `<button class="action-btn action-reopen" data-id="${t.id}" data-kind="task" data-action="reopen">Reopen</button>`
-            : `<button class="action-btn action-done" data-id="${t.id}" data-kind="task" data-action="done">Done</button>`
+            : `<button class="action-btn action-done" data-id="${t.id}" data-kind="task" data-action="done">Done</button>
+               <button class="action-btn action-reopen" data-id="${t.id}" data-kind="task" data-action="remove">Remove</button>`
           }
         </div>
       </div>
@@ -629,9 +630,40 @@ function bindKanbanToggles(container) {
 
 function bindActionButtons(container) {
   container.querySelectorAll('.action-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
+    btn.addEventListener('click', async (e) => {
       e.stopPropagation();
       const { id, kind, action } = btn.dataset;
+
+      if (kind === 'task' && (action === 'reopen' || action === 'remove')) {
+        const url = `/api/v1/tasks/${encodeURIComponent(id)}`;
+        try {
+          const resp = await fetch(`${url}/${action === 'reopen' ? 'reopen-preview' : 'remove-preview'}`);
+          const impact = await resp.json();
+          if (!resp.ok) {
+            showToast(impact.message || 'Could not load preview', 'error');
+            return;
+          }
+          const message = action === 'reopen'
+            ? `Reopen ${impact.id}: ${impact.title}?\nFile: ${impact.file}`
+            : `Remove ${impact.id}: ${impact.title}?\nRenumber: ${impact.renumber.map(r => `${r.from} → ${r.to}`).join(', ') || 'none'}\nDependency updates: ${impact.depends_on_updates.join(', ') || 'none'}`;
+          showConfirmModal({
+            title: action === 'reopen' ? 'Reopen task' : 'Remove task',
+            message,
+            confirmLabel: action === 'reopen' ? 'Reopen' : 'Remove',
+            danger: true,
+            onConfirm: async () => {
+              if (action === 'reopen') {
+                await performAction(url, { method: 'PATCH', body: { status: 'pending', confirm: impact.confirm_token }, successMsg: `${id} reopened` });
+              } else {
+                await performAction(`${url}?confirm=${encodeURIComponent(impact.confirm_token)}`, { method: 'DELETE', successMsg: `${id} removed` });
+              }
+            },
+          });
+        } catch (error) {
+          showToast('Network error: ' + error.message, 'error');
+        }
+        return;
+      }
 
       // Issue close: may need fix input
       if (kind === 'issue' && action === 'close') {

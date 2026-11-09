@@ -48,14 +48,13 @@ pub(crate) struct AppState {
     pub(crate) connections: Arc<AtomicUsize>,
 }
 
-
 pub async fn start(doc_root: PathBuf, port: u16, no_open: bool) -> Result<i32, DowError> {
     let (notify_tx, _) = broadcast::channel::<()>(16);
     let notify_tx = Arc::new(notify_tx);
     let connections = Arc::new(AtomicUsize::new(0));
 
-    let _watcher = crate::dashboard::watcher::spawn_watcher(&doc_root, notify_tx.clone())
-        .map_err(|error| {
+    let _watcher = crate::dashboard::watcher::spawn_watcher(&doc_root, notify_tx.clone()).map_err(
+        |error| {
             DowError::new(
                 format!(
                     "Failed to watch dashboard document root {}: {}",
@@ -64,7 +63,8 @@ pub async fn start(doc_root: PathBuf, port: u16, no_open: bool) -> Result<i32, D
                 ),
                 1,
             )
-        })?;
+        },
+    )?;
 
     let state = AppState {
         doc_root,
@@ -160,67 +160,6 @@ async fn handle_asset(AxumPath(path): AxumPath<String>) -> impl IntoResponse {
 }
 
 // ─── File Operations ─────────────────────────────────────────────────────────
-
-pub(crate) fn task_done(doc_root: &Path, id: &str) -> Result<(), String> {
-    let task_dir = doc_root.join("task");
-    if !task_dir.is_dir() {
-        return Err("Task directory does not exist".to_string());
-    }
-
-    let normalized = crate::core::item_id::normalize_full(id);
-    let all_files = crate::core::task_store::iter_task_files(&task_dir);
-
-    for path in &all_files {
-        if let Ok(content) = fs::read_to_string(path) {
-            if content.contains(&format!("- [ ] {}:", normalized)) {
-                let new_content = content.replace(
-                    &format!("- [ ] {}:", normalized),
-                    &format!("- [x] {}:", normalized),
-                );
-                fs::write(path, &new_content).map_err(|e| e.to_string())?;
-                return Ok(());
-            }
-        }
-    }
-
-    Err(format!("Pending task {} not found", id))
-}
-
-pub(crate) fn task_reopen(doc_root: &Path, id: &str) -> Result<(), String> {
-    let task_dir = doc_root.join("task");
-    if !task_dir.is_dir() {
-        return Err("Task directory does not exist".to_string());
-    }
-
-    let normalized = crate::core::item_id::normalize_full(id);
-
-    // Search in all task files
-    let entries = fs::read_dir(&task_dir).map_err(|e| e.to_string())?;
-    let all_files: Vec<PathBuf> = entries
-        .flatten()
-        .filter(|e| {
-            let name = e.file_name().to_string_lossy().to_string();
-            name.ends_with(".md") && name.starts_with("task_")
-        })
-        .map(|e| e.path())
-        .collect();
-
-    for path in &all_files {
-        if let Ok(content) = fs::read_to_string(path) {
-            if content.contains(&format!("- [x] {}:", normalized)) {
-                let new_content = content.replace(
-                    &format!("- [x] {}:", normalized),
-                    &format!("- [ ] {}:", normalized),
-                );
-                fs::write(path, &new_content).map_err(|e| e.to_string())?;
-                return Ok(());
-            }
-        }
-    }
-
-    Err(format!("Completed task {} not found", id))
-}
-
 
 pub(crate) fn issue_close(doc_root: &Path, id: &str, fix_text: Option<&str>) -> Result<(), String> {
     let issue_dir = doc_root.join("issue");
@@ -343,55 +282,12 @@ fn editable_values(
         .map(|spec| spec.values)
 }
 
-pub(crate) fn task_update_field(doc_root: &Path, id: &str, field: &str, value: &str) -> Result<(), String> {
-    // Validate field and value
-    let allowed = editable_values(crate::core::reference_spec::task(), field)
-        .ok_or_else(|| format!("Field '{}' is not editable", field))?;
-
-    if !allowed.contains(&value) {
-        return Err(format!(
-            "Invalid value '{}' for field '{}'. Allowed: {:?}",
-            value, field, allowed
-        ));
-    }
-
-    let task_dir = doc_root.join("task");
-    if !task_dir.is_dir() {
-        return Err("Task directory does not exist".to_string());
-    }
-
-    let normalized = crate::core::item_id::normalize_full(id);
-
-    // Search in all task files
-    let entries = fs::read_dir(&task_dir).map_err(|e| e.to_string())?;
-    let all_files: Vec<PathBuf> = entries
-        .flatten()
-        .filter(|e| {
-            let name = e.file_name().to_string_lossy().to_string();
-            name.ends_with(".md") && name.starts_with("task_")
-        })
-        .map(|e| e.path())
-        .collect();
-
-    for path in &all_files {
-        if let Ok(content) = fs::read_to_string(path) {
-            if !content.contains(&format!("{}:", normalized)) {
-                continue;
-            }
-
-            let new_content = replace_field_in_entry(&content, &normalized, field, value);
-            if new_content == content {
-                return Err(format!("Field '{}' not found in task {}", field, id));
-            }
-            fs::write(path, &new_content).map_err(|e| e.to_string())?;
-            return Ok(());
-        }
-    }
-
-    Err(format!("Task {} not found", id))
-}
-
-pub(crate) fn issue_update_field(doc_root: &Path, id: &str, field: &str, value: &str) -> Result<(), String> {
+pub(crate) fn issue_update_field(
+    doc_root: &Path,
+    id: &str,
+    field: &str,
+    value: &str,
+) -> Result<(), String> {
     // Validate field and value
     let allowed = editable_values(crate::core::reference_spec::issue(), field)
         .ok_or_else(|| format!("Field '{}' is not editable", field))?;
@@ -449,7 +345,9 @@ fn line_contains_id(line: &str, id: &str) -> bool {
 /// `checked` = true means look for [x], false means look for [ ]
 fn entry_matches_id(content: &str, id: &str, checked: bool) -> bool {
     let prefix = if checked { "- [x]" } else { "- [ ]" };
-    content.lines().any(|line| line.starts_with(prefix) && line_contains_id(line, id))
+    content
+        .lines()
+        .any(|line| line.starts_with(prefix) && line_contains_id(line, id))
 }
 
 /// Close an issue entry by changing [ ] to [x], preserving line endings
@@ -526,7 +424,12 @@ fn get_field_in_entry(content: &str, id: &str, field: &str) -> Option<String> {
 }
 
 /// Replace a field value in an entry block for the given ID
-pub(crate) fn replace_field_in_entry(content: &str, id: &str, field: &str, new_value: &str) -> String {
+pub(crate) fn replace_field_in_entry(
+    content: &str,
+    id: &str,
+    field: &str,
+    new_value: &str,
+) -> String {
     let lines: Vec<&str> = content.lines().collect();
     let mut result = Vec::new();
     let mut in_entry = false;
