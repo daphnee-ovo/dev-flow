@@ -241,7 +241,7 @@ fn check_doc_root(
         &mut root_ok,
     );
     check_time_sync(&map, &mut root_warnings, &mut root_ok);
-    check_phase_files(root, &phase, &mut root_warnings);
+    check_phase_files(root, &phase, &mode, &mut root_warnings);
     check_spec_ac(root, &mode, &mut root_errors, &mut root_warnings);
     check_test_report(root, total_tasks, done_tasks, &mut root_warnings);
     check_task_nums(root, &mut root_errors);
@@ -501,11 +501,11 @@ fn check_time_sync(
     }
 }
 
-fn check_phase_files(doc_root: &Path, phase: &str, warnings: &mut Vec<String>) {
-    if matches!(phase, "SPEC" | "TASK" | "DEV" | "TEST" | "DONE") {
-        if !doc_root.join("SPEC.md").exists() {
-            warnings.push(format!("Phase is {} but SPEC.md is missing", phase));
-        }
+fn check_phase_files(doc_root: &Path, phase: &str, mode: &str, warnings: &mut Vec<String>) {
+    let spec_required = phase == "SPEC"
+        || (mode != "fast" && matches!(phase, "TASK" | "DEV" | "TEST" | "DONE"));
+    if spec_required && !doc_root.join("SPEC.md").exists() {
+        warnings.push(format!("Phase is {} but SPEC.md is missing", phase));
     }
 }
 

@@ -69,6 +69,35 @@ fn warnings(result: &serde_json::Value) -> Vec<String> {
 }
 
 #[test]
+fn doctor_checks_spec_according_to_mode_and_phase() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_project(dir.path());
+    for (mode, phase, expected) in [
+        ("fast", "TASK", false),
+        ("fast", "DEV", false),
+        ("fast", "TEST", false),
+        ("fast", "DONE", false),
+        ("fast", "SPEC", true),
+        ("full", "TASK", true),
+        ("quick", "DEV", true),
+        ("mvp", "DONE", true),
+    ] {
+        fs::write(
+            doc.join("STATUS.yaml"),
+            format!("name: test\nphase: {phase}\nmode: {mode}\nupdated: 2026-07-12 10:00\nstarted: 2026-07-12 10:00\n"),
+        )
+        .unwrap();
+        let output = run_dow(dir.path(), &["doctor"]);
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(
+            text.contains("SPEC.md is missing"),
+            expected,
+            "mode={mode}, phase={phase}, output={text}"
+        );
+    }
+}
+
+#[test]
 fn doctor_warns_on_legacy_files_test_layout() {
     let dir = tempfile::tempdir().unwrap();
     let doc = setup_project(dir.path());
