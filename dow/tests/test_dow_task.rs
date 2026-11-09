@@ -57,7 +57,7 @@ fn test_task_create_with_flags() {
             "create",
             "--title",
             "Implement login flow",
-            "--task-type",
+            "--type",
             "feat",
             "--priority",
             "P0",
@@ -232,7 +232,7 @@ fn test_nested_project_uses_nearest_workflow_root() {
             "create",
             "--title",
             "Child task",
-            "--task-type",
+            "--type",
             "fix",
             "--priority",
             "P1",
@@ -408,7 +408,7 @@ fn test_task_create_increments_id() {
             "create",
             "--title",
             "New task",
-            "--task-type",
+            "--type",
             "feat",
             "--priority",
             "P1",
@@ -460,7 +460,7 @@ fn test_task_create_appends_to_today_file() {
                 "create",
                 "--title",
                 title,
-                "--task-type",
+                "--type",
                 "feat",
                 "--priority",
                 "P1",
@@ -515,7 +515,7 @@ fn test_task_create_rejects_xl_complexity() {
             "create",
             "--title",
             "Oversized task",
-            "--task-type",
+            "--type",
             "feat",
             "--priority",
             "P1",
@@ -536,7 +536,7 @@ fn test_task_create_rejects_xl_complexity() {
 
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("valid: S/M/L"));
+    assert!(stderr.contains("allowed: S/M/L"));
     assert!(stderr.contains("split oversized work into multiple Tasks"));
     let branch = default_branch(&dir);
     let task_dir = dir.join(".dev-doc").join(&branch).join("task");
@@ -568,7 +568,7 @@ fn test_task_create_rejects_unscoped_files() {
             "create",
             "--title",
             "test-only scope",
-            "--task-type",
+            "--type",
             "test",
             "--priority",
             "P1",

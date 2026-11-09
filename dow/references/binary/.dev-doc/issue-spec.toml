@@ -1,0 +1,65 @@
+# Issue contract — single source for `dow issue schema`, create/update
+# validation, dashboard acceptance and file validation.
+title = "Issue"
+id_format = "ISSUE-I### (3-digit zero-padded sequence)"
+
+[[fields]]
+name = "title"
+required = true
+file_required = false
+kind = "string"
+description = "Issue title"
+
+[[fields]]
+name = "type"
+required = true
+file_required = true
+kind = "enum"
+values = ["test", "other", "audit"]
+update = false
+description = "Issue source: test (discovered by dow test), audit (audit finding), other (manual)"
+
+[[fields]]
+name = "severity"
+required = true
+file_required = true
+kind = "enum"
+values = ["P0", "P1", "P2"]
+description = "Issue severity: P0 = blocking, P1 = major, P2 = minor"
+
+[[fields]]
+name = "location"
+required = true
+file_required = false
+kind = "string"
+description = "Code location (file:line)"
+
+[[fields]]
+name = "desc"
+required = true
+file_required = false
+kind = "string"
+description = "Issue description"
+
+[[fields]]
+name = "reproduce"
+required = true
+file_required = false
+kind = "string"
+description = "Steps to reproduce"
+
+[[fields]]
+name = "fix"
+required = false
+file_required = false
+kind = "string"
+create = false
+description = "Resolution recorded after fixing and before closing the issue"
+
+[[fields]]
+name = "files"
+required = true
+file_required = false
+kind = "object"
+description = "File scope; at least one non-empty create or modify list is required"
+properties = ["create", "modify"]

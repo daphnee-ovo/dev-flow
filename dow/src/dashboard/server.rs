@@ -9,6 +9,7 @@
 // ├── task_reopen()
 // ├── issue_close()
 // ├── issue_reopen()
+// ├── editable_values()
 // ├── task_update_field()
 // ├── issue_update_field()
 // ├── line_contains_id()
@@ -332,27 +333,25 @@ pub(crate) fn issue_reopen(doc_root: &Path, id: &str) -> Result<(), String> {
 
 // ─── Field Update Operations ─────────────────────────────────────────────────
 
-const TASK_ALLOWED_FIELDS: &[(&str, &[&str])] = &[
-    ("priority", &["P0", "P1", "P2"]),
-    ("type", &["feat", "fix", "refactor", "docs", "perf", "test", "style"]),
-    ("complexity", &["S", "M", "L"]),
-];
-
-const ISSUE_ALLOWED_FIELDS: &[(&str, &[&str])] = &[
-    ("severity", &["P0", "P1", "P2"]),
-];
+fn editable_values(
+    contract: crate::core::reference_spec::Contract,
+    field: &str,
+) -> Option<&'static [&'static str]> {
+    contract
+        .field(field)
+        .filter(|spec| !spec.values.is_empty())
+        .map(|spec| spec.values)
+}
 
 pub(crate) fn task_update_field(doc_root: &Path, id: &str, field: &str, value: &str) -> Result<(), String> {
     // Validate field and value
-    let allowed = TASK_ALLOWED_FIELDS
-        .iter()
-        .find(|(f, _)| *f == field)
+    let allowed = editable_values(crate::core::reference_spec::task(), field)
         .ok_or_else(|| format!("Field '{}' is not editable", field))?;
 
-    if !allowed.1.contains(&value) {
+    if !allowed.contains(&value) {
         return Err(format!(
             "Invalid value '{}' for field '{}'. Allowed: {:?}",
-            value, field, allowed.1
+            value, field, allowed
         ));
     }
 
@@ -394,15 +393,13 @@ pub(crate) fn task_update_field(doc_root: &Path, id: &str, field: &str, value: &
 
 pub(crate) fn issue_update_field(doc_root: &Path, id: &str, field: &str, value: &str) -> Result<(), String> {
     // Validate field and value
-    let allowed = ISSUE_ALLOWED_FIELDS
-        .iter()
-        .find(|(f, _)| *f == field)
+    let allowed = editable_values(crate::core::reference_spec::issue(), field)
         .ok_or_else(|| format!("Field '{}' is not editable", field))?;
 
-    if !allowed.1.contains(&value) {
+    if !allowed.contains(&value) {
         return Err(format!(
             "Invalid value '{}' for field '{}'. Allowed: {:?}",
-            value, field, allowed.1
+            value, field, allowed
         ));
     }
 

@@ -131,7 +131,7 @@ fn create_writes_top_level_test_block_without_files_test() {
             "create",
             "--title",
             "Scope task",
-            "--task-type",
+            "--type",
             "feat",
             "--priority",
             "P1",

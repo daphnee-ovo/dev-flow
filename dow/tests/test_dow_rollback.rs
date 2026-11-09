@@ -104,7 +104,7 @@ fn rollback_restores_into_today_and_renumbers_conflicts() {
             "create",
             "--title",
             "new task",
-            "--task-type",
+            "--type",
             "feat",
             "--priority",
             "P1",
@@ -142,7 +142,7 @@ fn rollback_restores_into_today_and_renumbers_conflicts() {
             "r",
             "--type",
             "other",
-            "--file",
+            "--files",
             r#"{"modify":["b.rs"]}"#,
         ],
     );

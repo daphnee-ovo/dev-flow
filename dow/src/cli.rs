@@ -1,7 +1,44 @@
+// FrameworkTree
+// cli.rs
+// ├── struct Cli
+// ├── enum Commands
+// ├── enum TaskCommands
+// ├── struct TaskListArgs
+// ├── struct TaskReopenArgs
+// ├── struct TaskRemoveArgs
+// ├── enum IssueCommands
+// ├── struct IssueListArgs
+// ├── struct IssueReopenArgs
+// ├── struct IssueRemoveArgs
+// ├── enum ChangelogCommands
+// ├── struct ChangelogAddArgs
+// ├── enum BrainstormCommands
+// ├── enum PrdCommands
+// ├── enum SpecCommands
+// ├── struct StatusArgs
+// ├── enum StatusCommands
+// ├── struct StatusSetArgs
+// ├── struct DoctorArgs
+// ├── struct InitArgs
+// ├── struct IterateArgs
+// ├── struct TestArgs
+// ├── struct VersionArgs
+// ├── struct RollbackArgs
+// ├── struct ClaimArgs
+// ├── struct DashboardArgs
+// ├── struct SetupArgs
+// ├── enum ArchiveCommands
+// ├── enum InboxCommands
+// └── enum HooksCommands
+
 // dow/src/
 // ├── cli.rs  -- clap subcommand and parameter definitions
 
 use clap::{Parser, Subcommand};
+
+pub use crate::core::reference_spec::{
+    IssueCreateArgs, IssueUpdateArgs, TaskCreateArgs, TaskUpdateArgs,
+};
 
 #[derive(Parser)]
 #[command(name = "dow", about = "dev-flow unified CLI dispatcher", long_about = include_str!("../references/binary/dow-help.md"), version = env!("DOW_VERSION"))]
@@ -177,50 +214,6 @@ pub enum TaskCommands {
 }
 
 #[derive(clap::Args)]
-pub struct TaskCreateArgs {
-    /// Task title
-    #[arg(long)]
-    pub title: Option<String>,
-
-    /// Task type (feat/fix/refactor/docs/perf/test/style)
-    #[arg(long, name = "type")]
-    pub task_type: Option<String>,
-
-    /// Priority (P0/P1/P2)
-    #[arg(long)]
-    pub priority: Option<String>,
-
-    /// Reference (SPEC-AC-xxx or user-request)
-    #[arg(long)]
-    pub refs: Option<String>,
-
-    /// File scopes as JSON; brace expressions are expanded in each path
-    #[arg(long)]
-    pub files: Option<String>,
-
-    /// Test file paths or shell commands (comma-separated); commands are
-    /// detected by whitespace/shell metacharacters, force with cmd:/file:
-    #[arg(long, allow_hyphen_values = true)]
-    pub test: Option<String>,
-
-    /// Dependencies (comma-separated task IDs)
-    #[arg(long)]
-    pub depends_on: Option<String>,
-
-    /// Can run in parallel
-    #[arg(long)]
-    pub parallel: bool,
-
-    /// Complexity (S/M/L)
-    #[arg(long)]
-    pub complexity: Option<String>,
-
-    /// Done-when criteria (comma-separated)
-    #[arg(long)]
-    pub done_when: Option<String>,
-}
-
-#[derive(clap::Args)]
 pub struct TaskListArgs {
     /// Show all tasks including completed
     #[arg(long)]
@@ -235,53 +228,6 @@ pub struct TaskReopenArgs {
     /// Confirmation token (TRO-xxxxxx)
     #[arg(long)]
     pub confirm: Option<String>,
-}
-
-#[derive(clap::Args)]
-pub struct TaskUpdateArgs {
-    /// Task ID to update
-    pub id: String,
-
-    /// Task title
-    #[arg(long)]
-    pub title: Option<String>,
-
-    /// Task type (feat/fix/refactor/docs/perf/test/style)
-    #[arg(long, name = "type")]
-    pub task_type: Option<String>,
-
-    /// Priority (P0/P1/P2)
-    #[arg(long)]
-    pub priority: Option<String>,
-
-    /// Reference (SPEC-AC-xxx or user-request)
-    #[arg(long)]
-    pub refs: Option<String>,
-
-    /// File scopes as JSON; brace expressions and +item/-item updates are supported
-    #[arg(long)]
-    pub files: Option<String>,
-
-    /// Test file paths or shell commands (comma-separated; +item/-item
-    /// supported; force the kind with cmd:/file:)
-    #[arg(long, allow_hyphen_values = true)]
-    pub test: Option<String>,
-
-    /// Dependencies (comma-separated task IDs; +item to append, -item to remove)
-    #[arg(long)]
-    pub depends_on: Option<String>,
-
-    /// Can run in parallel
-    #[arg(long)]
-    pub parallel: Option<bool>,
-
-    /// Complexity (S/M/L)
-    #[arg(long)]
-    pub complexity: Option<String>,
-
-    /// Done-when criteria (comma-separated; +item to append, -item to remove)
-    #[arg(long)]
-    pub done_when: Option<String>,
 }
 
 #[derive(clap::Args)]
@@ -329,37 +275,6 @@ pub enum IssueCommands {
 }
 
 #[derive(clap::Args)]
-pub struct IssueCreateArgs {
-    /// Issue title
-    #[arg(long)]
-    pub title: Option<String>,
-
-    /// Severity (P0/P1/P2)
-    #[arg(long)]
-    pub severity: Option<String>,
-
-    /// Code location
-    #[arg(long)]
-    pub location: Option<String>,
-
-    /// Description
-    #[arg(long)]
-    pub desc: Option<String>,
-
-    /// Steps to reproduce
-    #[arg(long)]
-    pub reproduce: Option<String>,
-
-    /// Issue type (test/audit/other)
-    #[arg(long = "type")]
-    pub issue_type: Option<String>,
-
-    /// File scope as a JSON object: {"create":[],"modify":[]}
-    #[arg(long)]
-    pub file: Option<String>,
-}
-
-#[derive(clap::Args)]
 pub struct IssueListArgs {
     /// Show all issues including closed
     #[arg(long)]
@@ -374,40 +289,6 @@ pub struct IssueReopenArgs {
     /// Confirmation token (IRO-xxxxxx)
     #[arg(long)]
     pub confirm: Option<String>,
-}
-
-#[derive(clap::Args)]
-pub struct IssueUpdateArgs {
-    /// Issue ID to update
-    pub id: String,
-
-    /// Issue title
-    #[arg(long)]
-    pub title: Option<String>,
-
-    /// Severity (P0/P1/P2)
-    #[arg(long)]
-    pub severity: Option<String>,
-
-    /// Code location
-    #[arg(long)]
-    pub location: Option<String>,
-
-    /// Description
-    #[arg(long)]
-    pub desc: Option<String>,
-
-    /// Steps to reproduce
-    #[arg(long)]
-    pub reproduce: Option<String>,
-
-    /// Fix description
-    #[arg(long)]
-    pub fix: Option<String>,
-
-    /// File scope as a JSON object; array items support +item/-item updates
-    #[arg(long)]
-    pub file: Option<String>,
 }
 
 #[derive(clap::Args)]

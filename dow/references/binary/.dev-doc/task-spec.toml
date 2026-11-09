@@ -1,0 +1,81 @@
+# Task contract — single source for `dow task schema`, create/update
+# validation, dashboard acceptance and file validation.
+title = "Task"
+id_pattern = "TASK-T[0-9]{3}"
+id_description = "Auto-assigned sequential task ID"
+
+[[fields]]
+name = "title"
+required = true
+file_required = false
+kind = "string"
+description = "Task title (imperative form)"
+
+[[fields]]
+name = "type"
+required = true
+file_required = false
+kind = "enum"
+values = ["feat", "fix", "refactor", "docs", "perf", "test", "style"]
+description = "Task type"
+
+[[fields]]
+name = "priority"
+required = true
+file_required = true
+kind = "enum"
+values = ["P0", "P1", "P2"]
+description = "Priority: P0 = blocks other work, P1 = important, P2 = optional"
+
+[[fields]]
+name = "refs"
+required = true
+file_required = false
+kind = "string"
+description = "Reference to the SPEC acceptance criterion or request source"
+
+[[fields]]
+name = "files"
+required = true
+file_required = false
+kind = "object"
+description = "File scope; at least one non-empty create or modify path is required"
+properties = ["create", "modify"]
+
+[[fields]]
+name = "test"
+required = false
+file_required = false
+kind = "array"
+cli_hyphen = true
+description = "Test entries run by `dow test <ID>`; each entry is either a test file path (force with a `file:` prefix) or a shell command (force with a `cmd:` prefix)"
+
+[[fields]]
+name = "depends_on"
+required = true
+file_required = false
+kind = "array"
+description = "Task IDs this task depends on"
+
+[[fields]]
+name = "parallel"
+required = false
+file_required = false
+kind = "bool"
+description = "Whether this task can run in parallel with others"
+
+[[fields]]
+name = "complexity"
+required = true
+file_required = false
+kind = "enum"
+values = ["S", "M", "L"]
+hint = "split oversized work into multiple Tasks"
+description = "Estimated complexity"
+
+[[fields]]
+name = "done_when"
+required = true
+file_required = true
+kind = "array"
+description = "Acceptance criteria for task completion"

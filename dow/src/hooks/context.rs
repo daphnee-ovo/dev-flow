@@ -1,3 +1,29 @@
+// FrameworkTree
+// context.rs
+// ├── struct ContextOutput
+// ├── struct CodexUserPromptSubmitOutput
+// ├── struct CodexUserPromptSubmitHookSpecificOutput
+// ├── struct TaskStats
+// ├── struct PriorityStats
+// ├── struct CurrentItems
+// ├── run()
+// ├── count_tasks()
+// ├── extract_priority()
+// ├── count_open_issues()
+// ├── count_undone_in_active_tasks()
+// ├── get_claimed_items()
+// ├── get_current_items()
+// ├── get_current_issues()
+// ├── get_current_tasks()
+// ├── format_task_item()
+// ├── extract_refs()
+// ├── extract_complexity()
+// ├── get_last_changelog()
+// ├── read_version_info()
+// ├── print_codex_context()
+// ├── print_human()
+// └── format_human_context()
+
 // dow/src/hooks/
 // ├── context.rs  -- dow hooks context (inject context, replaces inject-context.sh)
 //
@@ -438,7 +464,7 @@ fn get_current_issues(doc_root: &Path) -> Option<CurrentItems> {
         return None;
     }
 
-    for severity in &["P0", "P1", "P2"] {
+    for severity in crate::core::reference_spec::issue_severities() {
         let mut items = Vec::new();
         if let Ok(entries) = fs::read_dir(&issue_dir) {
             for entry in entries.flatten() {
@@ -482,7 +508,7 @@ fn get_current_tasks(doc_root: &Path) -> Option<CurrentItems> {
         return None;
     }
 
-    for priority in &["P0", "P1", "P2"] {
+    for priority in crate::core::reference_spec::task_priorities() {
         let mut items = Vec::new();
         if let Ok(entries) = fs::read_dir(&task_dir) {
             for entry in entries.flatten() {

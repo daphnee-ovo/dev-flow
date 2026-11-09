@@ -624,7 +624,7 @@ fn create_task(
         ));
     }
 
-    let valid_types = ["feat", "fix", "refactor", "docs", "perf", "test", "style"];
+    let valid_types = crate::core::reference_spec::task_types();
     if !valid_types.contains(&body.r#type.as_str()) {
         return Err(ApiError::Validation(format!(
             "Invalid type '{}'. Allowed: {}",
@@ -633,19 +633,21 @@ fn create_task(
         )));
     }
 
-    let valid_priorities = ["P0", "P1", "P2"];
+    let valid_priorities = crate::core::reference_spec::task_priorities();
     if !valid_priorities.contains(&body.priority.as_str()) {
         return Err(ApiError::Validation(format!(
-            "Invalid priority '{}'. Allowed: P0, P1, P2",
-            body.priority
+            "Invalid priority '{}'. Allowed: {}",
+            body.priority,
+            valid_priorities.join(", ")
         )));
     }
 
-    let valid_complexities = ["S", "M", "L"];
+    let valid_complexities = crate::core::reference_spec::task_complexities();
     if !valid_complexities.contains(&body.complexity.as_str()) {
         return Err(ApiError::Validation(format!(
-            "Invalid complexity '{}'. Allowed: S, M, L",
-            body.complexity
+            "Invalid complexity '{}'. Allowed: {}",
+            body.complexity,
+            valid_complexities.join(", ")
         )));
     }
 
@@ -1036,19 +1038,21 @@ fn create_issue(
         ));
     }
 
-    let valid_severities = ["P0", "P1", "P2"];
+    let valid_severities = crate::core::reference_spec::issue_severities();
     if !valid_severities.contains(&body.severity.as_str()) {
         return Err(ApiError::Validation(format!(
-            "Invalid severity '{}'. Allowed: P0, P1, P2",
-            body.severity
+            "Invalid severity '{}'. Allowed: {}",
+            body.severity,
+            valid_severities.join(", ")
         )));
     }
 
-    let valid_types = ["test", "audit", "other"];
+    let valid_types = crate::core::reference_spec::issue_types();
     if !valid_types.contains(&body.issue_type.as_str()) {
         return Err(ApiError::Validation(format!(
-            "Invalid type '{}'. Allowed: test, audit, other",
-            body.issue_type
+            "Invalid type '{}'. Allowed: {}",
+            body.issue_type,
+            valid_types.join(", ")
         )));
     }
 

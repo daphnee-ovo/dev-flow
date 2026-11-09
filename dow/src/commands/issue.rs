@@ -5,21 +5,15 @@
 // ├── struct IssueShowOutput
 // ├── struct IssueReopenPreview
 // ├── struct IssueFilesInput
-// ├── struct IssueCreateCandidate
 // ├── struct IssueCreateRecord
 // ├── run()
 // ├── create()
 // ├── resolve_issue_create_input()
-// ├── has_any_issue_create_flag()
-// ├── issue_create_from_cli()
-// ├── required_issue_cli_value()
-// ├── parse_issue_create_stdin()
-// ├── issue_create_from_json()
-// ├── validate_issue_create_candidate()
+// ├── value_text()
+// ├── report_input_issues()
+// ├── record_from_input()
+// ├── files_from_input()
 // ├── normalize_issue_files()
-// ├── validate_issue_file_scope()
-// ├── parse_issue_files_arg()
-// ├── parse_issue_files_arg_value()
 // ├── parse_issue_files_value()
 // ├── read_issue_stdin_if_available()
 // ├── render_issue_entry()
@@ -27,9 +21,7 @@
 // ├── struct IssueUpdateInput
 // ├── update()
 // ├── resolve_issue_update_input()
-// ├── parse_issue_update_stdin()
-// ├── issue_update_from_json()
-// ├── has_any_issue_update()
+// ├── text_option()
 // ├── format_multiline_field()
 // ├── replace_issue_entry_in_content()
 // ├── struct IssueRemoveImpact
@@ -73,11 +65,10 @@ use crate::cli::{
     IssueUpdateArgs,
 };
 use crate::commands::input_validation::{
-    field_path, invalid_json_error, object, optional_string, optional_string_array,
-    required_string, unknown_fields, ValidationErrors,
+    field_path, invalid_json_error, object, optional_string_array, unknown_fields, ValidationErrors,
 };
 use crate::commands::task::{expand_file_list, parse_inline_list};
-use crate::core::{claim, doc_root, doc_validator, item_id};
+use crate::core::{claim, doc_root, doc_validator, item_id, reference_spec};
 use crate::error::DowError;
 use crate::output;
 use chrono::Local;
@@ -136,17 +127,6 @@ struct IssueReopenPreview {
 struct IssueFilesInput {
     create: Option<Vec<String>>,
     modify: Option<Vec<String>>,
-}
-
-struct IssueCreateCandidate {
-    title: Option<String>,
-    severity: Option<String>,
-    location: Option<String>,
-    desc: Option<String>,
-    issue_type: Option<String>,
-    reproduce: Option<String>,
-    fix: Option<String>,
-    files: Option<IssueFilesInput>,
 }
 
 pub(crate) struct IssueCreateRecord {
@@ -211,9 +191,10 @@ fn create(args: IssueCreateArgs, _human: bool) -> Result<i32, DowError> {
 }
 
 fn resolve_issue_create_input(args: IssueCreateArgs) -> Result<Vec<IssueCreateRecord>, DowError> {
-    let has_flags = has_any_issue_create_flag(&args);
+    let contract = reference_spec::issue();
+    let cli_input = args.into_input();
     let stdin_data = read_issue_stdin_if_available();
-    if has_flags && stdin_data.is_some() {
+    if stdin_data.is_some() && !cli_input.is_empty() {
         return Err(DowError::new(
             "cannot combine issue CLI options with stdin JSON; use one input source",
             2,
@@ -221,18 +202,59 @@ fn resolve_issue_create_input(args: IssueCreateArgs) -> Result<Vec<IssueCreateRe
     }
 
     let mut errors = ValidationErrors::default();
-    let candidates = if let Some(stdin_data) = stdin_data {
-        parse_issue_create_stdin(&stdin_data, &mut errors)?
-    } else if has_flags {
-        vec![(String::new(), issue_create_from_cli(args, &mut errors))]
-    } else {
-        Vec::new()
-    };
-
     let mut records = Vec::new();
-    for (path, candidate) in candidates {
-        if let Some(record) = validate_issue_create_candidate(candidate, &path, &mut errors) {
-            records.push(record);
+
+    if let Some(data) = stdin_data {
+        let value: Value = serde_json::from_str(&data).map_err(|error| {
+            invalid_json_error(
+                "issue create stdin",
+                &error,
+                "expected one issue object or an array of issue objects; run 'dow issue schema' for the required fields",
+            )
+        })?;
+        let objects: Vec<(String, serde_json::Map<String, Value>)> = match value {
+            Value::Object(object) => vec![(String::new(), object)],
+            Value::Array(items) => {
+                if items.is_empty() {
+                    errors.push("input: expected a non-empty JSON array".to_string());
+                }
+                let mut out = Vec::new();
+                for (index, item) in items.into_iter().enumerate() {
+                    match item {
+                        Value::Object(object) => out.push((format!("[{}]", index), object)),
+                        _ => errors.push(format!("[{}]: expected an object", index)),
+                    }
+                }
+                out
+            }
+            _ => {
+                errors.push("input: expected a JSON object or an array of JSON objects");
+                Vec::new()
+            }
+        };
+
+        for (path, object) in objects {
+            let before = errors.len();
+            let (input, conversion_issues) =
+                contract.input_from_json(&object, reference_spec::EntryPoint::Create);
+            report_input_issues(&contract, &path, &input, &conversion_issues, &mut errors);
+            let validation_issues =
+                contract.validate_input(&input, reference_spec::EntryPoint::Create);
+            report_input_issues(&contract, &path, &input, &validation_issues, &mut errors);
+            if errors.len() == before {
+                if let Some(record) = record_from_input(&path, &input, &mut errors) {
+                    records.push(record);
+                }
+            }
+        }
+    } else if !cli_input.is_empty() {
+        let before = errors.len();
+        let issues = contract.validate_input(&cli_input, reference_spec::EntryPoint::Create);
+        report_input_issues(&contract, "", &cli_input, &issues, &mut errors);
+        if errors.len() == before {
+            if let Some(record) = record_from_input("", &cli_input, &mut errors) {
+                records.push(record);
+            }
         }
     }
 
@@ -243,191 +265,79 @@ fn resolve_issue_create_input(args: IssueCreateArgs) -> Result<Vec<IssueCreateRe
     Ok(records)
 }
 
-fn has_any_issue_create_flag(args: &IssueCreateArgs) -> bool {
-    args.title.is_some()
-        || args.severity.is_some()
-        || args.location.is_some()
-        || args.desc.is_some()
-        || args.reproduce.is_some()
-        || args.issue_type.is_some()
-        || args.file.is_some()
-}
-
-fn issue_create_from_cli(
-    args: IssueCreateArgs,
-    errors: &mut ValidationErrors,
-) -> IssueCreateCandidate {
-    IssueCreateCandidate {
-        title: required_issue_cli_value(args.title, "--title", "title", errors),
-        severity: required_issue_cli_value(args.severity, "--severity", "severity", errors),
-        location: required_issue_cli_value(args.location, "--location", "location", errors),
-        desc: required_issue_cli_value(args.desc, "--desc", "desc", errors),
-        issue_type: required_issue_cli_value(args.issue_type, "--type", "type", errors),
-        reproduce: required_issue_cli_value(args.reproduce, "--reproduce", "reproduce", errors),
-        fix: None,
-        files: match args.file {
-            Some(value) => parse_issue_files_arg_value(&value, "files", errors),
-            None => {
-                errors.push(
-                    "--file is required (JSON: files; expected a JSON object with create/modify arrays)",
-                );
-                None
-            }
-        },
+fn value_text(input: &reference_spec::InputMap, field: &str) -> String {
+    match input.get(field) {
+        Some(reference_spec::InputValue::Text(value)) => value.clone(),
+        Some(reference_spec::InputValue::Values(values)) => values.join(", "),
+        Some(reference_spec::InputValue::Raw(raw)) => raw.clone(),
+        Some(reference_spec::InputValue::Bool(value)) => value.to_string(),
+        None => String::new(),
     }
 }
 
-fn required_issue_cli_value(
-    value: Option<String>,
-    option: &str,
-    json_path: &str,
+fn report_input_issues(
+    contract: &reference_spec::Contract,
+    path: &str,
+    input: &reference_spec::InputMap,
+    issues: &[reference_spec::InputIssue],
     errors: &mut ValidationErrors,
-) -> Option<String> {
-    value.or_else(|| {
-        errors.push(format!(
-            "{} is required (JSON: {}; expected a string)",
-            option, json_path
-        ));
-        None
-    })
-}
-
-fn parse_issue_create_stdin(
-    input: &str,
-    errors: &mut ValidationErrors,
-) -> Result<Vec<(String, IssueCreateCandidate)>, DowError> {
-    let value: Value = serde_json::from_str(input).map_err(|error| {
-        invalid_json_error(
-            "issue create stdin",
-            &error,
-            "expected one issue object or an array of issue objects; run 'dow issue schema' for the required fields",
-        )
-    })?;
-
-    let mut candidates = Vec::new();
-    match &value {
-        Value::Object(_) => {
-            if let Some(candidate) = issue_create_from_json(&value, "", errors) {
-                candidates.push((String::new(), candidate));
-            }
-        }
-        Value::Array(values) => {
-            if values.is_empty() {
-                errors.push("input: expected a non-empty JSON array");
-            }
-            for (index, value) in values.iter().enumerate() {
-                if let Some(candidate) =
-                    issue_create_from_json(value, &format!("[{}]", index), errors)
-                {
-                    candidates.push((format!("[{}]", index), candidate));
-                }
-            }
-        }
-        _ => errors.push("input: expected a JSON object or an array of JSON objects"),
+) {
+    for message in contract.format_issues("issue", path, input, issues) {
+        errors.push(message);
     }
-    Ok(candidates)
 }
 
-fn issue_create_from_json(
-    value: &Value,
+fn record_from_input(
     path: &str,
-    errors: &mut ValidationErrors,
-) -> Option<IssueCreateCandidate> {
-    let object = object(value, path, errors)?;
-    unknown_fields(
-        object,
-        &[
-            "title",
-            "severity",
-            "location",
-            "desc",
-            "reproduce",
-            "type",
-            "fix",
-            "files",
-        ],
-        path,
-        errors,
-    );
-
-    let files = match object.get("files") {
-        Some(value) => parse_issue_files_value(value, &field_path(path, "files"), errors),
-        None => {
-            errors.push(format!(
-                "{}: missing (expected an object with create/modify arrays)",
-                field_path(path, "files")
-            ));
-            None
-        }
-    };
-    Some(IssueCreateCandidate {
-        title: required_string(object, "title", path, errors),
-        severity: required_string(object, "severity", path, errors),
-        location: required_string(object, "location", path, errors),
-        desc: required_string(object, "desc", path, errors),
-        issue_type: required_string(object, "type", path, errors),
-        reproduce: required_string(object, "reproduce", path, errors),
-        fix: optional_string(object, "fix", path, errors),
-        files,
-    })
-}
-
-fn validate_issue_create_candidate(
-    input: IssueCreateCandidate,
-    path: &str,
+    input: &reference_spec::InputMap,
     errors: &mut ValidationErrors,
 ) -> Option<IssueCreateRecord> {
     let before = errors.len();
-    if input.fix.is_some() {
-        errors.push(format!(
-            "{}: fix is not accepted when creating an issue; resolve the issue first, then run 'dow issue update <id> --fix \"...\"' to record the resolution, and finally run 'dow issue close <id>'",
-            field_path(path, "fix")
-        ));
-    }
-
-    if let Some(severity) = input.severity.as_deref() {
-        let valid = ["P0", "P1", "P2"];
-        if !valid.contains(&severity) {
-            errors.push(format!(
-                "{}: Invalid severity '{}'; allowed: {}",
-                field_path(path, "severity"),
-                severity,
-                valid.join("/")
-            ));
-        }
-    }
-    if let Some(issue_type) = input.issue_type.as_deref() {
-        let valid = ["test", "other", "audit"];
-        if !valid.contains(&issue_type) {
-            errors.push(format!(
-                "{}: Invalid type '{}'; allowed: {}",
-                field_path(path, "type"),
-                issue_type,
-                valid.join("/")
-            ));
-        }
-    }
-
-    let mut files = input.files;
-    if let Some(files) = files.as_mut() {
-        normalize_issue_files(files);
-        validate_issue_file_scope(files, path, errors);
-    }
-
+    let (files_create, files_modify) = files_from_input(path, input, errors);
     if errors.len() != before {
         return None;
     }
-
     Some(IssueCreateRecord {
-        title: input.title?,
-        severity: input.severity?,
-        location: input.location?,
-        desc: input.desc?,
-        issue_type: input.issue_type?,
-        reproduce: input.reproduce?,
-        files_modify: files.as_ref()?.modify.clone().unwrap_or_default(),
-        files_create: files.as_ref()?.create.clone().unwrap_or_default(),
+        title: value_text(input, "title"),
+        severity: value_text(input, "severity"),
+        location: value_text(input, "location"),
+        desc: value_text(input, "desc"),
+        issue_type: value_text(input, "type"),
+        reproduce: value_text(input, "reproduce"),
+        files_modify,
+        files_create,
     })
+}
+
+fn files_from_input(
+    path: &str,
+    input: &reference_spec::InputMap,
+    errors: &mut ValidationErrors,
+) -> (Vec<String>, Vec<String>) {
+    let Some(reference_spec::InputValue::Raw(raw)) = input.get("files") else {
+        return (Vec::new(), Vec::new());
+    };
+    let value: Value = match serde_json::from_str(raw) {
+        Ok(value) => value,
+        Err(error) => {
+            errors.push(format!(
+                "{}: invalid JSON at line {}, column {}: {}",
+                field_path(path, "files"),
+                error.line(),
+                error.column(),
+                error
+            ));
+            return (Vec::new(), Vec::new());
+        }
+    };
+    let Some(mut files) = parse_issue_files_value(&value, "files", errors) else {
+        return (Vec::new(), Vec::new());
+    };
+    normalize_issue_files(&mut files);
+    (
+        files.create.unwrap_or_default(),
+        files.modify.unwrap_or_default(),
+    )
 }
 
 fn normalize_issue_files(files: &mut IssueFilesInput) {
@@ -437,66 +347,6 @@ fn normalize_issue_files(files: &mut IssueFilesInput) {
     if let Some(values) = files.modify.take() {
         files.modify = Some(expand_file_list(values));
     }
-}
-
-fn validate_issue_file_scope(files: &IssueFilesInput, path: &str, errors: &mut ValidationErrors) {
-    let has_create = files
-        .create
-        .as_ref()
-        .is_some_and(|values| !values.is_empty());
-    let has_modify = files
-        .modify
-        .as_ref()
-        .is_some_and(|values| !values.is_empty());
-    if has_create || has_modify {
-        return;
-    }
-
-    errors.push(format!(
-        "{}: at least one non-empty files.create or files.modify path is required",
-        field_path(path, "files")
-    ));
-}
-
-fn parse_issue_files_arg(value: &str) -> Result<IssueFilesInput, DowError> {
-    let json: Value = serde_json::from_str(value).map_err(|error| {
-        invalid_json_error(
-            "--file",
-            &error,
-            "expected an object such as {\"modify\":[\"src/example.rs\"]}",
-        )
-    })?;
-    let mut errors = ValidationErrors::default();
-    let files = parse_issue_files_value(&json, "files", &mut errors);
-    if let Some(files) = files.as_ref() {
-        validate_issue_file_scope(files, "", &mut errors);
-    }
-    errors.finish(
-        "--file",
-        "expected an object with optional create/modify arrays and at least one non-empty create or modify path",
-    )?;
-    files.ok_or_else(|| DowError::new("--file: invalid file scope", 2))
-}
-
-fn parse_issue_files_arg_value(
-    value: &str,
-    path: &str,
-    errors: &mut ValidationErrors,
-) -> Option<IssueFilesInput> {
-    let json: Value = match serde_json::from_str(value) {
-        Ok(json) => json,
-        Err(error) => {
-            errors.push(format!(
-                "{}: invalid JSON at line {}, column {}: {}",
-                path,
-                error.line(),
-                error.column(),
-                error
-            ));
-            return None;
-        }
-    };
-    parse_issue_files_value(&json, path, errors)
 }
 
 fn parse_issue_files_value(
@@ -638,33 +488,10 @@ struct IssueUpdateInput {
 fn update(args: IssueUpdateArgs) -> Result<i32, DowError> {
     let id = args.id.clone();
     let mut input = resolve_issue_update_input(args)?;
-    let mut errors = ValidationErrors::default();
-
-    if !has_any_issue_update(&input) {
-        errors.push(
-            "no fields to update; provide at least one of title, severity, location, desc, reproduce, fix, or files",
-        );
-    }
 
     if let Some(files) = input.files.as_mut() {
         normalize_issue_files(files);
-        validate_issue_file_scope(files, "", &mut errors);
     }
-
-    if let Some(ref s) = input.severity {
-        let valid = ["P0", "P1", "P2"];
-        if !valid.contains(&s.as_str()) {
-            errors.push(format!(
-                "severity: invalid value '{}'; allowed: {}",
-                s,
-                valid.join("/")
-            ));
-        }
-    }
-    errors.finish(
-        "issue update",
-        "provide a JSON object or CLI fields; run 'dow issue schema' for the accepted issue field names and types",
-    )?;
 
     let doc_root_path = doc_root::resolve(crate::core::DOC_DIR);
     let issue_dir = doc_root_path.join("issue");
@@ -726,125 +553,90 @@ fn update(args: IssueUpdateArgs) -> Result<i32, DowError> {
 }
 
 fn resolve_issue_update_input(args: IssueUpdateArgs) -> Result<IssueUpdateInput, DowError> {
-    let has_flags = args.title.is_some()
-        || args.severity.is_some()
-        || args.location.is_some()
-        || args.desc.is_some()
-        || args.reproduce.is_some()
-        || args.fix.is_some()
-        || args.file.is_some();
-
+    let contract = reference_spec::issue();
+    let cli_input = args.into_input();
     let stdin_data = read_issue_stdin_if_available();
-    if has_flags && stdin_data.is_some() {
+    if stdin_data.is_some() && !cli_input.is_empty() {
         return Err(DowError::new(
             "cannot combine issue update CLI options with stdin JSON; use one input source",
             2,
         ));
     }
-    if let Some(stdin_data) = stdin_data {
-        return parse_issue_update_stdin(&stdin_data);
+
+    let mut errors = ValidationErrors::default();
+    let input = if let Some(data) = stdin_data {
+        let value: Value = serde_json::from_str(&data).map_err(|error| {
+            invalid_json_error(
+                "issue update stdin",
+                &error,
+                "expected one JSON object containing only fields to update",
+            )
+        })?;
+        match value {
+            Value::Object(object) => {
+                let (input, issues) =
+                    contract.input_from_json(&object, reference_spec::EntryPoint::Update);
+                report_input_issues(&contract, "", &input, &issues, &mut errors);
+                input
+            }
+            _ => {
+                errors.push("input: expected a JSON object");
+                reference_spec::InputMap::new()
+            }
+        }
+    } else {
+        cli_input
+    };
+
+    if input.is_empty() && errors.len() == 0 {
+        errors.push(
+            "no fields to update; provide at least one of title, severity, location, desc, reproduce, fix, or files",
+        );
+    }
+    if !input.is_empty() {
+        let issues = contract.validate_input(&input, reference_spec::EntryPoint::Update);
+        report_input_issues(&contract, "", &input, &issues, &mut errors);
     }
 
+    let files = match input.get("files") {
+        Some(reference_spec::InputValue::Raw(raw)) => {
+            match serde_json::from_str::<Value>(raw) {
+                Ok(value) => parse_issue_files_value(&value, "files", &mut errors),
+                Err(error) => {
+                    errors.push(format!(
+                        "files: invalid JSON at line {}, column {}: {}",
+                        error.line(),
+                        error.column(),
+                        error
+                    ));
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
+
+    errors.finish(
+        "issue update",
+        "provide a JSON object or CLI fields; run 'dow issue schema' for the accepted issue field names and types",
+    )?;
+
     Ok(IssueUpdateInput {
-        title: args.title,
-        severity: args.severity,
-        location: args.location,
-        desc: args.desc,
-        reproduce: args.reproduce,
-        fix: args.fix,
-        files: args
-            .file
-            .map(|value| parse_issue_files_arg(&value))
-            .transpose()?,
+        title: text_option(&input, "title"),
+        severity: text_option(&input, "severity"),
+        location: text_option(&input, "location"),
+        desc: text_option(&input, "desc"),
+        reproduce: text_option(&input, "reproduce"),
+        fix: text_option(&input, "fix"),
+        files,
     })
 }
 
-fn parse_issue_update_stdin(input: &str) -> Result<IssueUpdateInput, DowError> {
-    let value: Value = serde_json::from_str(input).map_err(|error| {
-        invalid_json_error(
-            "issue update stdin",
-            &error,
-            "expected one JSON object containing only fields to update",
-        )
-    })?;
-    let mut errors = ValidationErrors::default();
-    let input = match value {
-        Value::Object(_) => issue_update_from_json(&value, "", &mut errors),
-        _ => {
-            errors.push("input: expected a JSON object");
-            None
-        }
-    };
-    errors.finish(
-        "issue update JSON",
-        "provide at least one update field; run 'dow issue schema' for the accepted field names and types",
-    )?;
-    input.ok_or_else(|| DowError::new("issue update JSON: invalid input", 2))
-}
-
-fn issue_update_from_json(
-    value: &Value,
-    path: &str,
-    errors: &mut ValidationErrors,
-) -> Option<IssueUpdateInput> {
-    let object = object(value, path, errors)?;
-    unknown_fields(
-        object,
-        &[
-            "title",
-            "severity",
-            "location",
-            "desc",
-            "reproduce",
-            "fix",
-            "files",
-        ],
-        path,
-        errors,
-    );
-    let before = errors.len();
-    let input = IssueUpdateInput {
-        title: optional_string(object, "title", path, errors),
-        severity: optional_string(object, "severity", path, errors),
-        location: optional_string(object, "location", path, errors),
-        desc: optional_string(object, "desc", path, errors),
-        reproduce: optional_string(object, "reproduce", path, errors),
-        fix: optional_string(object, "fix", path, errors),
-        files: object
-            .get("files")
-            .and_then(|value| parse_issue_files_value(value, &field_path(path, "files"), errors)),
-    };
-    if let Some(severity) = input.severity.as_deref() {
-        let valid = ["P0", "P1", "P2"];
-        if !valid.contains(&severity) {
-            errors.push(format!(
-                "{}: Invalid severity '{}'; allowed: {}",
-                field_path(path, "severity"),
-                severity,
-                valid.join("/")
-            ));
-        }
+fn text_option(input: &reference_spec::InputMap, field: &str) -> Option<String> {
+    match input.get(field) {
+        Some(reference_spec::InputValue::Text(value)) => Some(value.clone()),
+        _ => None,
     }
-    if let Some(files) = input.files.as_ref() {
-        let mut files = files.clone();
-        normalize_issue_files(&mut files);
-        validate_issue_file_scope(&files, path, errors);
-    }
-    if errors.len() == before {
-        Some(input)
-    } else {
-        None
-    }
-}
-
-fn has_any_issue_update(input: &IssueUpdateInput) -> bool {
-    input.title.is_some()
-        || input.severity.is_some()
-        || input.location.is_some()
-        || input.desc.is_some()
-        || input.reproduce.is_some()
-        || input.fix.is_some()
-        || input.files.is_some()
 }
 
 /// 多行字段格式化：第一行紧跟 prefix，后续行用 4 空格缩进续行
@@ -1451,68 +1243,7 @@ fn reopen(args: IssueReopenArgs, human: bool) -> Result<i32, DowError> {
 }
 
 fn schema(_human: bool) -> Result<i32, DowError> {
-    let result = serde_json::json!({
-        "fields": [
-            {
-                "name": "title",
-                "required": true,
-                "type": "string",
-                "description": "Issue title"
-            },
-            {
-                "name": "severity",
-                "required": true,
-                "type": "enum",
-                "description": "Issue severity level",
-                "valid_values": ["P0", "P1", "P2"]
-            },
-            {
-                "name": "location",
-                "required": true,
-                "type": "string",
-                "description": "Code location (file:line)"
-            },
-            {
-                "name": "desc",
-                "required": true,
-                "type": "string",
-                "description": "Issue description"
-            },
-            {
-                "name": "reproduce",
-                "required": true,
-                "type": "string",
-                "description": "Steps to reproduce"
-            },
-            {
-                "name": "fix",
-                "required": false,
-                "type": "string",
-                "description": "Resolution recorded after fixing the issue and before 'dow issue close'"
-            },
-            {
-                "name": "type",
-                "required": true,
-                "type": "enum",
-                "description": "Issue type",
-                "valid_values": ["test", "other", "audit"]
-            },
-            {
-                "name": "files",
-                "required": true,
-                "type": "object",
-                "description": "File scope; at least one non-empty create or modify list is required",
-                "at_least_one": ["create", "modify"],
-                "properties": {
-                    "create": {"type": "array", "items": "string"},
-                    "modify": {"type": "array", "items": "string"}
-                }
-            }
-        ],
-        "id_format": "ISSUE-I### (3-digit zero-padded sequence)"
-    });
-
-    output::print_json(&result);
+    output::print_json(&reference_spec::issue().schema_json());
     Ok(0)
 }
 

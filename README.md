@@ -237,11 +237,11 @@ run: cargo update -p dev-flow --manifest-path dow/Cargo.toml
 
 Issues support a full lifecycle beyond tasks:
 
-- **Nested file scope**: create/update use `--file '{"create":[],"modify":["src/a.rs"]}'`; stdin JSON uses a top-level `files` object. `create` and `modify` are individually optional, but at least one must contain a non-empty path.
+- **Nested file scope**: create/update use `--files '{"create":[],"modify":["src/a.rs"]}'`; stdin JSON uses a top-level `files` object. `create` and `modify` are individually optional, but at least one must contain a non-empty path.
 - **JSON batches**: creation accepts one nested JSON object or a batch JSON array.
 - **Multi-line values**: description/reproduce/fix support YAML indented continuation format
 - **Close enforcement**: closing requires a non-empty fix field
-- **Incremental file updates**: `dow issue update I001 --file '{"modify":["+src/foo.rs","-src/bar.rs"]}'`
+- **Incremental file updates**: `dow issue update I001 --files '{"modify":["+src/foo.rs","-src/bar.rs"]}'`
 - **Output contract**: JSON detail output uses nested `files`; issue Markdown keeps its existing `files_modify`/`files_create` representation.
 - **Fix workflow**: `/fix` runs only after explicit user invocation. It reads and claims open issues, applies scoped fixes, records each fix with `dow issue update --fix`, verifies the result, and closes the issue with `dow issue close`.
 

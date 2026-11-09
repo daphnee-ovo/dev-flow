@@ -53,7 +53,7 @@ task/
 
 ### Task 文件内容格式
 
-遵循 `references/binary/.dev-doc/TASK-FILE.md` 定义的格式。
+遵循 `references/binary/.dev-doc/task-spec.toml` 定义的字段契约（可用 `dow task schema` 查看渲染结果）。
 
 **状态标记**：`- [ ]` 未完成，`- [x]` 已完成
 
@@ -84,7 +84,7 @@ issue/
 └── issue_2026-05-15.md                     # 5月15日创建
 ```
 
-**创建新 issue**：通过 `dow issue create`（JSON 或参数形式）创建，同一天追加到当天文件，格式可先用 `dow issue schema` 查询。输入统一使用嵌套 `files` 对象：CLI 传 `--file '{"modify":["src/a.rs"]}'`，stdin JSON 将其放在顶层 `files` 下；`create`、`modify` 至少一个必须包含非空路径。生成的 Markdown 仍保持现有 `files_modify`/`files_create` 字段。
+**创建新 issue**：通过 `dow issue create`（JSON 或参数形式）创建，同一天追加到当天文件，格式可先用 `dow issue schema` 查询。输入统一使用嵌套 `files` 对象：CLI 传 `--files '{"modify":["src/a.rs"]}'`，stdin JSON 将其放在顶层 `files` 下；`create`、`modify` 至少一个必须包含非空路径。生成的 Markdown 仍保持现有 `files_modify`/`files_create` 字段。
 
 **关闭 issue**：将条目 checkbox 勾选为 `[x]`（`dow issue close` 或手动编辑），文件不重命名。
 

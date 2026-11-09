@@ -51,7 +51,7 @@ fn test_issue_create_with_flags() {
             "run with empty string",
             "--type",
             "test",
-            "--file",
+            "--files",
             r#"{"modify":["src/parser.rs"]}"#,
         ])
         .current_dir(dir.path())
@@ -138,7 +138,7 @@ fn test_issue_create_with_optional_files() {
             "run the test",
             "--type",
             "test",
-            "--file",
+            "--files",
             r#"{"modify":["src/main.rs","src/lib.rs"],"create":["src/new.rs"]}"#,
         ])
         .current_dir(dir.path())
@@ -187,7 +187,7 @@ fn test_issue_create_appends_to_today_file() {
                 "r",
                 "--type",
                 "other",
-                "--file",
+                "--files",
                 r#"{"modify":["a.rs"]}"#,
             ])
             .current_dir(dir.path())
@@ -322,7 +322,7 @@ fn test_issue_create_rejects_unscoped_files() {
             "r",
             "--type",
             "other",
-            "--file",
+            "--files",
             r#"{"create":[]}"#,
         ])
         .current_dir(dir.path())
@@ -377,7 +377,7 @@ fn test_issue_update_nested_files_incremental() {
             "issue",
             "update",
             "ISSUE-I001",
-            "--file",
+            "--files",
             r#"{"modify":["+new.rs","-old.rs"]}"#,
         ])
         .current_dir(dir.path())
@@ -410,7 +410,7 @@ fn test_issue_update_rejects_task_test_scope() {
             "issue",
             "update",
             "ISSUE-I001",
-            "--file",
+            "--files",
             r#"{"test":["tests/issue.rs"]}"#,
         ])
         .current_dir(dir.path())
@@ -487,7 +487,7 @@ fn test_issue_create_invalid_severity() {
             "steps",
             "--type",
             "other",
-            "--file",
+            "--files",
             r#"{"modify":["a.rs"]}"#,
         ])
         .current_dir(dir.path())
@@ -510,7 +510,7 @@ fn test_issue_create_missing_title() {
             "create",
             "--severity",
             "P1",
-            "--file",
+            "--files",
             r#"{"modify":["a.rs"]}"#,
         ])
         .current_dir(dir.path())
@@ -541,7 +541,7 @@ fn test_issue_create_reports_all_missing_cli_fields() {
         "--desc",
         "--reproduce",
         "--type",
-        "--file",
+        "--files",
     ] {
         assert!(
             stderr.contains(expected),
@@ -611,7 +611,7 @@ fn test_issue_update_and_close_explain_fix_lifecycle() {
             "reproduce",
             "--type",
             "other",
-            "--file",
+            "--files",
             r#"{"modify":["src/a.rs"]}"#,
         ])
         .current_dir(dir.path())
@@ -694,7 +694,7 @@ fn test_issue_create_auto_increments_id() {
             "steps here",
             "--type",
             "test",
-            "--file",
+            "--files",
             r#"{"modify":["b.rs"]}"#,
         ])
         .current_dir(dir.path())

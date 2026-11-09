@@ -1,7 +1,6 @@
 // FrameworkTree
 // task.rs
 // ├── struct TaskInput
-// ├── struct TaskCreateCandidate
 // ├── struct TaskFilesInput
 // ├── struct TaskListItem
 // ├── struct TaskDetail
@@ -15,24 +14,18 @@
 // ├── run()
 // ├── create()
 // ├── resolve_create_input()
-// ├── parse_task_create_stdin()
-// ├── task_create_from_json()
-// ├── has_any_task_create_flag()
+// ├── report_task_issues()
+// ├── task_input_from_map()
+// ├── task_text()
+// ├── task_values()
+// ├── task_files_from_input()
 // ├── read_stdin_if_available()
-// ├── required_cli_value()
-// ├── parse_task_files_arg()
-// ├── parse_task_files_arg_value()
 // ├── parse_task_files_value()
 // ├── normalize_task_files()
 // ├── normalize_test_list()
 // ├── is_test_command()
 // ├── strip_test_prefix()
 // ├── validate_task_file_scope()
-// ├── task_input_from_candidate()
-// ├── split_comma()
-// ├── validate_task_type()
-// ├── validate_task_priority()
-// ├── validate_complexity()
 // ├── scan_next_id()
 // ├── all_task_files_including_done()
 // ├── extract_task_id()
@@ -46,9 +39,8 @@
 // ├── struct TaskUpdateInput
 // ├── update()
 // ├── resolve_update_input()
-// ├── parse_task_update_stdin()
-// ├── task_update_from_json()
-// ├── has_any_task_update()
+// ├── option_text()
+// ├── option_values()
 // ├── replace_task_entry_in_content()
 // ├── struct RemoveImpact
 // ├── struct RenumberEntry
@@ -102,12 +94,12 @@ use crate::cli::{
     TaskCommands, TaskCreateArgs, TaskListArgs, TaskRemoveArgs, TaskReopenArgs, TaskUpdateArgs,
 };
 use crate::commands::input_validation::{
-    field_path, invalid_json_error, object, optional_bool, optional_string, optional_string_array,
-    required_bool, required_string, required_string_array, unknown_fields, ValidationErrors,
+    field_path, invalid_json_error, object, optional_string_array, unknown_fields,
+    ValidationErrors,
 };
 use crate::commands::test_execution::{TestOutcome, TestProgress};
 use crate::commands::test_runner;
-use crate::core::{claim, doc_root, item_id, task_store};
+use crate::core::{claim, doc_root, item_id, reference_spec, task_store};
 use crate::error::DowError;
 use crate::output;
 use chrono::Local;
@@ -134,18 +126,6 @@ struct TaskInput {
     done_when: Vec<String>,
 }
 
-struct TaskCreateCandidate {
-    title: Option<String>,
-    task_type: Option<String>,
-    priority: Option<String>,
-    refs: Option<String>,
-    files: Option<TaskFilesInput>,
-    test: Option<Vec<String>>,
-    depends_on: Option<Vec<String>>,
-    parallel: Option<bool>,
-    complexity: Option<String>,
-    done_when: Option<Vec<String>>,
-}
 
 #[derive(Deserialize, Default, Clone)]
 #[serde(deny_unknown_fields)]
@@ -357,177 +337,167 @@ fn create(args: TaskCreateArgs, _human: bool) -> Result<i32, DowError> {
 }
 
 fn resolve_create_input(args: TaskCreateArgs) -> Result<Vec<TaskInput>, DowError> {
-    let has_flags = has_any_task_create_flag(&args);
+    let contract = reference_spec::task();
+    let cli_input = args.into_input();
     let stdin_data = read_stdin_if_available();
-    if has_flags && stdin_data.is_some() {
+    if stdin_data.is_some() && !cli_input.is_empty() {
         return Err(DowError::new(
             "cannot combine task CLI options with stdin JSON; use one input source",
             2,
         ));
     }
-    if let Some(stdin_data) = stdin_data {
-        return parse_task_create_stdin(&stdin_data);
-    }
-
-    if !has_flags {
-        return Ok(Vec::new());
-    }
-
-    let TaskCreateArgs {
-        title,
-        task_type,
-        priority,
-        refs,
-        files,
-        test,
-        depends_on,
-        parallel,
-        complexity,
-        done_when,
-    } = args;
-
-    let mut errors = ValidationErrors::default();
-    let candidate = TaskCreateCandidate {
-        title: required_cli_value(title, "--title", "title", &mut errors),
-        task_type: required_cli_value(task_type, "--type", "type", &mut errors),
-        priority: required_cli_value(priority, "--priority", "priority", &mut errors),
-        refs: required_cli_value(refs, "--refs", "refs", &mut errors),
-        files: match files {
-            Some(value) => parse_task_files_arg_value(&value, "files", &mut errors),
-            None => {
-                errors.push(
-                    "--files is required (JSON: files; expected a JSON object with create/modify arrays)",
-                );
-                None
-            }
-        },
-        test: test.map(|value| split_comma(&Some(value))),
-        depends_on: depends_on.map(|value| split_comma(&Some(value))).or_else(|| {
-            errors.push("depends_on (CLI: --depends-on): missing; pass comma-separated task IDs or an empty value");
-            None
-        }),
-        parallel: Some(parallel),
-        complexity: required_cli_value(complexity, "--complexity", "complexity", &mut errors),
-        done_when: done_when.map(|value| split_comma(&Some(value))).or_else(|| {
-            errors.push("done_when (CLI: --done-when): missing; pass comma-separated acceptance criteria or an empty value");
-            None
-        }),
-    };
-
-    let task = task_input_from_candidate(candidate, "", &mut errors, false);
-    errors.finish(
-        "task create",
-        "run 'dow task schema' for the complete field contract, or pipe a JSON object with the required fields to stdin",
-    )?;
-    Ok(vec![task.expect("validated task input")])
-}
-
-fn parse_task_create_stdin(input: &str) -> Result<Vec<TaskInput>, DowError> {
-    let value: Value = serde_json::from_str(input).map_err(|error| {
-        invalid_json_error(
-            "task create stdin",
-            &error,
-            "expected one task object or an array of task objects; run 'dow task schema' for the required fields",
-        )
-    })?;
 
     let mut errors = ValidationErrors::default();
     let mut tasks = Vec::new();
-    match &value {
-        Value::Object(_) => {
-            if let Some(task) = task_create_from_json(&value, "", &mut errors) {
-                tasks.push(task);
+
+    if let Some(data) = stdin_data {
+        let value: Value = serde_json::from_str(&data).map_err(|error| {
+            invalid_json_error(
+                "task create stdin",
+                &error,
+                "expected one task object or an array of task objects; run 'dow task schema' for the required fields",
+            )
+        })?;
+        let objects: Vec<(String, serde_json::Map<String, Value>)> = match value {
+            Value::Object(object) => vec![(String::new(), object)],
+            Value::Array(items) => {
+                if items.is_empty() {
+                    errors.push("input: expected a non-empty JSON array".to_string());
+                }
+                let mut out = Vec::new();
+                for (index, item) in items.into_iter().enumerate() {
+                    match item {
+                        Value::Object(object) => out.push((format!("[{}]", index), object)),
+                        _ => errors.push(format!("[{}]: expected an object", index)),
+                    }
+                }
+                out
             }
-        }
-        Value::Array(values) => {
-            if values.is_empty() {
-                errors.push("input: expected a non-empty JSON array");
+            _ => {
+                errors.push("input: expected a JSON object or an array of JSON objects");
+                Vec::new()
             }
-            for (index, value) in values.iter().enumerate() {
-                if let Some(task) =
-                    task_create_from_json(value, &format!("[{}]", index), &mut errors)
-                {
+        };
+
+        for (path, object) in objects {
+            let before = errors.len();
+            let (input, conversion_issues) =
+                contract.input_from_json(&object, reference_spec::EntryPoint::Create);
+            report_task_issues(&contract, &path, &input, &conversion_issues, &mut errors);
+            let validation_issues =
+                contract.validate_input(&input, reference_spec::EntryPoint::Create);
+            report_task_issues(&contract, &path, &input, &validation_issues, &mut errors);
+            if errors.len() == before {
+                if let Some(task) = task_input_from_map(&path, &input, &mut errors) {
                     tasks.push(task);
                 }
             }
         }
-        _ => {
-            errors.push("input: expected a JSON object or an array of JSON objects");
+    } else if !cli_input.is_empty() {
+        let before = errors.len();
+        let issues = contract.validate_input(&cli_input, reference_spec::EntryPoint::Create);
+        report_task_issues(&contract, "", &cli_input, &issues, &mut errors);
+        if errors.len() == before {
+            if let Some(task) = task_input_from_map("", &cli_input, &mut errors) {
+                tasks.push(task);
+            }
         }
     }
 
     errors.finish(
-        "task create JSON",
-        "run 'dow task schema' for the complete field contract",
+        "task create",
+        "run 'dow task schema' for the complete field contract, or pipe a JSON object with the required fields to stdin",
     )?;
     Ok(tasks)
 }
 
-fn task_create_from_json(
-    value: &Value,
+fn report_task_issues(
+    contract: &reference_spec::Contract,
     path: &str,
+    input: &reference_spec::InputMap,
+    issues: &[reference_spec::InputIssue],
     errors: &mut ValidationErrors,
-) -> Option<TaskInput> {
-    let object = object(value, path, errors)?;
-    unknown_fields(
-        object,
-        &[
-            "title",
-            "type",
-            "priority",
-            "refs",
-            "files",
-            "test",
-            "depends_on",
-            "parallel",
-            "complexity",
-            "done_when",
-        ],
-        path,
-        errors,
-    );
-
-    let files = match object.get("files") {
-        Some(value) => parse_task_files_value(value, &field_path(path, "files"), errors),
-        None => {
-            errors.push(format!(
-                "{}: missing (expected an object with create/modify arrays)",
-                field_path(path, "files")
-            ));
-            None
-        }
-    };
-    let test = match object.get("test") {
-        Some(_) => Some(required_string_array(object, "test", path, errors)?),
-        None => None,
-    };
-    let candidate = TaskCreateCandidate {
-        title: required_string(object, "title", path, errors),
-        task_type: required_string(object, "type", path, errors),
-        priority: required_string(object, "priority", path, errors),
-        refs: required_string(object, "refs", path, errors),
-        files,
-        test,
-        depends_on: required_string_array(object, "depends_on", path, errors),
-        parallel: required_bool(object, "parallel", path, errors),
-        complexity: required_string(object, "complexity", path, errors),
-        done_when: required_string_array(object, "done_when", path, errors),
-    };
-
-    task_input_from_candidate(candidate, path, errors, false)
+) {
+    for message in contract.format_issues("task", path, input, issues) {
+        errors.push(message);
+    }
 }
 
-fn has_any_task_create_flag(args: &TaskCreateArgs) -> bool {
-    args.title.is_some()
-        || args.task_type.is_some()
-        || args.priority.is_some()
-        || args.refs.is_some()
-        || args.files.is_some()
-        || args.test.is_some()
-        || args.depends_on.is_some()
-        || args.complexity.is_some()
-        || args.done_when.is_some()
-        || args.parallel
+fn task_input_from_map(
+    path: &str,
+    input: &reference_spec::InputMap,
+    errors: &mut ValidationErrors,
+) -> Option<TaskInput> {
+    let before = errors.len();
+    let (files_create, files_modify) = task_files_from_input(path, input, errors);
+    if errors.len() != before {
+        return None;
+    }
+    Some(TaskInput {
+        title: task_text(input, "title"),
+        r#type: task_text(input, "type"),
+        priority: task_text(input, "priority"),
+        refs: task_text(input, "refs"),
+        files_modify,
+        files_create,
+        test: task_values(input, "test"),
+        depends_on: task_values(input, "depends_on"),
+        parallel: matches!(
+            input.get("parallel"),
+            Some(reference_spec::InputValue::Bool(true))
+        ),
+        complexity: task_text(input, "complexity"),
+        done_when: task_values(input, "done_when"),
+    })
+}
+
+fn task_text(input: &reference_spec::InputMap, field: &str) -> String {
+    match input.get(field) {
+        Some(reference_spec::InputValue::Text(value)) => value.clone(),
+        Some(reference_spec::InputValue::Bool(value)) => value.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn task_values(input: &reference_spec::InputMap, field: &str) -> Vec<String> {
+    match input.get(field) {
+        Some(reference_spec::InputValue::Values(values)) => values.clone(),
+        Some(reference_spec::InputValue::Text(value)) if !value.is_empty() => {
+            vec![value.clone()]
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn task_files_from_input(
+    path: &str,
+    input: &reference_spec::InputMap,
+    errors: &mut ValidationErrors,
+) -> (Vec<String>, Vec<String>) {
+    let Some(reference_spec::InputValue::Raw(raw)) = input.get("files") else {
+        return (Vec::new(), Vec::new());
+    };
+    let value: Value = match serde_json::from_str(raw) {
+        Ok(value) => value,
+        Err(error) => {
+            errors.push(format!(
+                "{}: invalid JSON at line {}, column {}: {}",
+                field_path(path, "files"),
+                error.line(),
+                error.column(),
+                error
+            ));
+            return (Vec::new(), Vec::new());
+        }
+    };
+    let Some(mut files) = parse_task_files_value(&value, "files", errors) else {
+        return (Vec::new(), Vec::new());
+    };
+    normalize_task_files(&mut files);
+    (
+        files.create.unwrap_or_default(),
+        files.modify.unwrap_or_default(),
+    )
 }
 
 fn read_stdin_if_available() -> Option<String> {
@@ -547,61 +517,7 @@ fn read_stdin_if_available() -> Option<String> {
     }
 }
 
-fn required_cli_value(
-    value: Option<String>,
-    option: &str,
-    json_path: &str,
-    errors: &mut ValidationErrors,
-) -> Option<String> {
-    value.or_else(|| {
-        errors.push(format!(
-            "{} is required (JSON: {}; expected a string)",
-            option, json_path
-        ));
-        None
-    })
-}
 
-fn parse_task_files_arg(value: &str) -> Result<TaskFilesInput, DowError> {
-    let json: Value = serde_json::from_str(value).map_err(|error| {
-        invalid_json_error(
-            "--files",
-            &error,
-            "expected an object such as {\"modify\":[\"src/example.rs\"]}",
-        )
-    })?;
-    let mut errors = ValidationErrors::default();
-    let files = parse_task_files_value(&json, "files", &mut errors);
-    if let Some(files) = files.as_ref() {
-        validate_task_file_scope(files, "", &mut errors);
-    }
-    errors.finish(
-        "--files",
-        "expected an object with optional create/modify/test arrays and at least one non-empty create or modify path",
-    )?;
-    files.ok_or_else(|| DowError::new("--files: invalid file scope", 2))
-}
-
-fn parse_task_files_arg_value(
-    value: &str,
-    path: &str,
-    errors: &mut ValidationErrors,
-) -> Option<TaskFilesInput> {
-    let json: Value = match serde_json::from_str(value) {
-        Ok(json) => json,
-        Err(error) => {
-            errors.push(format!(
-                "{}: invalid JSON at line {}, column {}: {}",
-                path,
-                error.line(),
-                error.column(),
-                error
-            ));
-            return None;
-        }
-    };
-    parse_task_files_value(&json, path, errors)
-}
 
 fn parse_task_files_value(
     value: &Value,
@@ -698,147 +614,6 @@ fn validate_task_file_scope(files: &TaskFilesInput, path: &str, errors: &mut Val
     ));
 }
 
-fn task_input_from_candidate(
-    mut candidate: TaskCreateCandidate,
-    path: &str,
-    errors: &mut ValidationErrors,
-    report_missing: bool,
-) -> Option<TaskInput> {
-    let before = errors.len();
-
-    if report_missing {
-        if candidate.title.is_none() {
-            errors.push(format!(
-                "{}: missing; expected a string",
-                field_path(path, "title")
-            ));
-        }
-        if candidate.task_type.is_none() {
-            errors.push(format!(
-                "{}: missing; expected a string",
-                field_path(path, "type")
-            ));
-        }
-        if candidate.priority.is_none() {
-            errors.push(format!(
-                "{}: missing; expected a string",
-                field_path(path, "priority")
-            ));
-        }
-        if candidate.refs.is_none() {
-            errors.push(format!(
-                "{}: missing; expected a string",
-                field_path(path, "refs")
-            ));
-        }
-        if candidate.files.is_none() {
-            errors.push(format!(
-                "{}: missing; expected an object with create/modify arrays",
-                field_path(path, "files")
-            ));
-        }
-        if candidate.depends_on.is_none() {
-            errors.push(format!(
-                "{}: missing; expected an array of strings",
-                field_path(path, "depends_on")
-            ));
-        }
-        if candidate.parallel.is_none() {
-            errors.push(format!(
-                "{}: missing; expected a boolean",
-                field_path(path, "parallel")
-            ));
-        }
-        if candidate.complexity.is_none() {
-            errors.push(format!(
-                "{}: missing; expected a string",
-                field_path(path, "complexity")
-            ));
-        }
-        if candidate.done_when.is_none() {
-            errors.push(format!(
-                "{}: missing; expected an array of strings",
-                field_path(path, "done_when")
-            ));
-        }
-    }
-
-    if let Some(task_type) = candidate.task_type.as_deref() {
-        validate_task_type(task_type, &field_path(path, "type"), errors);
-    }
-    if let Some(priority) = candidate.priority.as_deref() {
-        validate_task_priority(priority, &field_path(path, "priority"), errors);
-    }
-    if let Some(complexity) = candidate.complexity.as_deref() {
-        validate_complexity(complexity, &field_path(path, "complexity"), errors);
-    }
-    if let Some(files) = candidate.files.as_mut() {
-        normalize_task_files(files);
-        validate_task_file_scope(files, path, errors);
-    }
-    if let Some(test) = candidate.test.as_mut() {
-        *test = normalize_test_list(std::mem::take(test));
-    }
-
-    if errors.len() != before {
-        return None;
-    }
-
-    Some(TaskInput {
-        title: candidate.title?,
-        r#type: candidate.task_type?,
-        priority: candidate.priority?,
-        refs: candidate.refs?,
-        files_modify: candidate.files.as_ref()?.modify.clone().unwrap_or_default(),
-        files_create: candidate.files.as_ref()?.create.clone().unwrap_or_default(),
-        test: candidate.test.unwrap_or_default(),
-        depends_on: candidate.depends_on?,
-        parallel: candidate.parallel?,
-        complexity: candidate.complexity?,
-        done_when: candidate.done_when?,
-    })
-}
-
-fn split_comma(opt: &Option<String>) -> Vec<String> {
-    match opt {
-        Some(s) if !s.is_empty() => s.split(',').map(|x| x.trim().to_string()).collect(),
-        _ => Vec::new(),
-    }
-}
-
-fn validate_task_type(value: &str, path: &str, errors: &mut ValidationErrors) {
-    let valid = ["feat", "fix", "refactor", "docs", "perf", "test", "style"];
-    if !valid.contains(&value) {
-        errors.push(format!(
-            "{}: Invalid type '{}'; allowed: {}",
-            path,
-            value,
-            valid.join("/")
-        ));
-    }
-}
-
-fn validate_task_priority(value: &str, path: &str, errors: &mut ValidationErrors) {
-    let valid = ["P0", "P1", "P2"];
-    if !valid.contains(&value) {
-        errors.push(format!(
-            "{}: Invalid priority '{}'; allowed: {}",
-            path,
-            value,
-            valid.join("/")
-        ));
-    }
-}
-
-fn validate_complexity(value: &str, path: &str, errors: &mut ValidationErrors) {
-    let valid = ["S", "M", "L"];
-    if !valid.contains(&value) {
-        errors.push(format!(
-            "{}: Invalid complexity '{}'; valid: S/M/L; split oversized work into multiple Tasks",
-            path, value
-        ));
-    }
-}
 
 fn scan_next_id(task_dir: &Path) -> usize {
     let mut max_id: usize = 0;
@@ -1009,32 +784,10 @@ struct TaskUpdateInput {
 fn update(args: TaskUpdateArgs) -> Result<i32, DowError> {
     let id = args.id.clone();
     let mut input = resolve_update_input(args)?;
-    let mut errors = ValidationErrors::default();
-
-    if !has_any_task_update(&input) {
-        errors.push(
-            "no fields to update; provide at least one of title, type, priority, refs, files, test, depends_on, parallel, complexity, or done_when",
-        );
-    }
 
     if let Some(files) = input.files.as_mut() {
         normalize_task_files(files);
-        validate_task_file_scope(files, "", &mut errors);
     }
-
-    if let Some(ref t) = input.task_type {
-        validate_task_type(t, "type", &mut errors);
-    }
-    if let Some(ref p) = input.priority {
-        validate_task_priority(p, "priority", &mut errors);
-    }
-    if let Some(ref c) = input.complexity {
-        validate_complexity(c, "complexity", &mut errors);
-    }
-    errors.finish(
-        "task update",
-        "provide a JSON object or CLI fields; run 'dow task schema' for task field names and types",
-    )?;
 
     let task_dir = resolve_task_dir()?;
     let all_files = all_task_files_including_done(&task_dir);
@@ -1107,138 +860,101 @@ fn update(args: TaskUpdateArgs) -> Result<i32, DowError> {
 }
 
 fn resolve_update_input(args: TaskUpdateArgs) -> Result<TaskUpdateInput, DowError> {
-    let has_flags = args.title.is_some()
-        || args.task_type.is_some()
-        || args.priority.is_some()
-        || args.refs.is_some()
-        || args.files.is_some()
-        || args.test.is_some()
-        || args.depends_on.is_some()
-        || args.parallel.is_some()
-        || args.complexity.is_some()
-        || args.done_when.is_some();
+    let contract = reference_spec::task();
+    let cli_input = args.into_input();
     let stdin_data = read_stdin_if_available();
-    if has_flags && stdin_data.is_some() {
+    if stdin_data.is_some() && !cli_input.is_empty() {
         return Err(DowError::new(
             "cannot combine task update CLI options with stdin JSON; use one input source",
             2,
         ));
     }
-    if let Some(stdin_data) = stdin_data {
-        return parse_task_update_stdin(&stdin_data);
+
+    let mut errors = ValidationErrors::default();
+    let input = if let Some(data) = stdin_data {
+        let value: Value = serde_json::from_str(&data).map_err(|error| {
+            invalid_json_error(
+                "task update stdin",
+                &error,
+                "expected one JSON object containing only fields to update",
+            )
+        })?;
+        match value {
+            Value::Object(object) => {
+                let (input, issues) =
+                    contract.input_from_json(&object, reference_spec::EntryPoint::Update);
+                report_task_issues(&contract, "", &input, &issues, &mut errors);
+                input
+            }
+            _ => {
+                errors.push("input: expected a JSON object");
+                reference_spec::InputMap::new()
+            }
+        }
+    } else {
+        cli_input
+    };
+
+    if input.is_empty() && errors.len() == 0 {
+        errors.push(
+            "no fields to update; provide at least one of title, type, priority, refs, files, test, depends_on, parallel, complexity, or done_when",
+        );
+    }
+    if !input.is_empty() {
+        let issues = contract.validate_input(&input, reference_spec::EntryPoint::Update);
+        report_task_issues(&contract, "", &input, &issues, &mut errors);
     }
 
+    let files = match input.get("files") {
+        Some(reference_spec::InputValue::Raw(raw)) => match serde_json::from_str::<Value>(raw.as_str()) {
+            Ok(value) => parse_task_files_value(&value, "files", &mut errors),
+            Err(error) => {
+                errors.push(format!(
+                    "files: invalid JSON at line {}, column {}: {}",
+                    error.line(),
+                    error.column(),
+                    error
+                ));
+                None
+            }
+        },
+        _ => None,
+    };
+
+    errors.finish(
+        "task update",
+        "provide a JSON object or CLI fields; run 'dow task schema' for task field names and types",
+    )?;
+
     Ok(TaskUpdateInput {
-        title: args.title,
-        task_type: args.task_type,
-        priority: args.priority,
-        refs: args.refs,
-        files: args
-            .files
-            .map(|value| parse_task_files_arg(&value))
-            .transpose()?,
-        test: args.test.map(|value| split_comma(&Some(value))),
-        depends_on: args.depends_on.map(|s| split_comma(&Some(s))),
-        parallel: args.parallel,
-        complexity: args.complexity,
-        done_when: args.done_when.map(|s| split_comma(&Some(s))),
+        title: option_text(&input, "title"),
+        task_type: option_text(&input, "type"),
+        priority: option_text(&input, "priority"),
+        refs: option_text(&input, "refs"),
+        files,
+        test: option_values(&input, "test"),
+        depends_on: option_values(&input, "depends_on"),
+        parallel: match input.get("parallel") {
+            Some(reference_spec::InputValue::Bool(value)) => Some(*value),
+            _ => None,
+        },
+        complexity: option_text(&input, "complexity"),
+        done_when: option_values(&input, "done_when"),
     })
 }
 
-fn parse_task_update_stdin(input: &str) -> Result<TaskUpdateInput, DowError> {
-    let value: Value = serde_json::from_str(input).map_err(|error| {
-        invalid_json_error(
-            "task update stdin",
-            &error,
-            "expected one JSON object containing only fields to update",
-        )
-    })?;
-    let mut errors = ValidationErrors::default();
-    let input = match value {
-        Value::Object(_) => task_update_from_json(&value, "", &mut errors),
-        _ => {
-            errors.push("input: expected a JSON object");
-            None
-        }
-    };
-    errors.finish(
-        "task update JSON",
-        "provide at least one update field; run 'dow task schema' for the accepted field names and types",
-    )?;
-    input.ok_or_else(|| DowError::new("task update JSON: invalid input", 2))
-}
-
-fn task_update_from_json(
-    value: &Value,
-    path: &str,
-    errors: &mut ValidationErrors,
-) -> Option<TaskUpdateInput> {
-    let object = object(value, path, errors)?;
-    unknown_fields(
-        object,
-        &[
-            "title",
-            "type",
-            "priority",
-            "refs",
-            "files",
-            "test",
-            "depends_on",
-            "parallel",
-            "complexity",
-            "done_when",
-        ],
-        path,
-        errors,
-    );
-    let before = errors.len();
-    let input = TaskUpdateInput {
-        title: optional_string(object, "title", path, errors),
-        task_type: optional_string(object, "type", path, errors),
-        priority: optional_string(object, "priority", path, errors),
-        refs: optional_string(object, "refs", path, errors),
-        files: object
-            .get("files")
-            .map(|value| parse_task_files_value(value, &field_path(path, "files"), errors))
-            .flatten(),
-        test: optional_string_array(object, "test", path, errors),
-        depends_on: optional_string_array(object, "depends_on", path, errors),
-        parallel: optional_bool(object, "parallel", path, errors),
-        complexity: optional_string(object, "complexity", path, errors),
-        done_when: optional_string_array(object, "done_when", path, errors),
-    };
-    if let Some(task_type) = input.task_type.as_deref() {
-        validate_task_type(task_type, &field_path(path, "type"), errors);
-    }
-    if let Some(priority) = input.priority.as_deref() {
-        validate_task_priority(priority, &field_path(path, "priority"), errors);
-    }
-    if let Some(complexity) = input.complexity.as_deref() {
-        validate_complexity(complexity, &field_path(path, "complexity"), errors);
-    }
-    if let Some(files) = input.files.as_ref() {
-        let mut files = files.clone();
-        normalize_task_files(&mut files);
-        validate_task_file_scope(&files, path, errors);
-    }
-    if errors.len() == before {
-        Some(input)
-    } else {
-        None
+fn option_text(input: &reference_spec::InputMap, field: &str) -> Option<String> {
+    match input.get(field) {
+        Some(reference_spec::InputValue::Text(value)) => Some(value.clone()),
+        _ => None,
     }
 }
 
-fn has_any_task_update(input: &TaskUpdateInput) -> bool {
-    input.title.is_some()
-        || input.task_type.is_some()
-        || input.priority.is_some()
-        || input.refs.is_some()
-        || input.files.is_some()
-        || input.test.is_some()
-        || input.depends_on.is_some()
-        || input.parallel.is_some()
-        || input.complexity.is_some()
-        || input.done_when.is_some()
+fn option_values(input: &reference_spec::InputMap, field: &str) -> Option<Vec<String>> {
+    match input.get(field) {
+        Some(reference_spec::InputValue::Values(values)) => Some(values.clone()),
+        _ => None,
+    }
 }
 
 fn replace_task_entry_in_content(content: &str, target_id: &str, task: &TaskInput) -> String {
@@ -2385,75 +2101,22 @@ fn generate_tro_token(id: &str) -> String {
 // ─── Schema ──────────────────────────────────────────────────────────────────
 
 fn schema(_human: bool) -> Result<i32, DowError> {
-    let schema = serde_json::json!({
-        "fields": {
-            "id": {
-                "type": "string",
-                "pattern": "TASK-T[0-9]{3}",
-                "description": "Auto-assigned sequential task ID"
-            },
-            "title": {
-                "type": "string",
-                "required": true,
-                "description": "Task title (imperative form)"
-            },
-            "type": {
-                "type": "string",
-                "required": true,
-                "enum": ["feat", "fix", "refactor", "docs", "perf", "test", "style"],
-                "description": "Task type"
-            },
-            "priority": {
-                "type": "string",
-                "required": true,
-                "enum": ["P0", "P1", "P2"],
-                "description": "Priority level"
-            },
-            "refs": {
-                "type": "string",
-                "required": true,
-                "description": "Reference to SPEC acceptance criteria or user request"
-            },
-            "files": {
-                "type": "object",
-                "required": true,
-                "at_least_one": ["create", "modify"],
-                "properties": {
-                    "create": { "type": "array", "items": "string" },
-                    "modify": { "type": "array", "items": "string" }
-                }
-            },
-            "test": {
-                "type": "array",
-                "required": false,
-                "items": "string",
-                "description": "Test entries run by `dow test TASK-ID`; each item is either a test file path (risky-looking paths can be forced with a `file:` prefix and are run through the built-in adapters) or a shell command (forced with a `cmd:` prefix, otherwise detected by whitespace or shell metacharacters) executed directly in project_root"
-            },
-            "depends_on": {
-                "type": "array",
-                "required": true,
-                "items": "string",
-                "description": "Task IDs this task depends on"
-            },
-            "parallel": {
-                "type": "boolean",
-                "required": true,
-                "description": "Whether this task can run in parallel with others"
-            },
-            "complexity": {
-                "type": "string",
-                "required": true,
-                "enum": ["S", "M", "L"],
-                "description": "Estimated complexity"
-            },
-            "done_when": {
-                "type": "array",
-                "required": true,
-                "items": "string",
-                "description": "Acceptance criteria for task completion"
-            }
-        }
-    });
+    let mut fields = serde_json::Map::new();
+    fields.insert(
+        "id".to_string(),
+        serde_json::json!({
+            "type": "string",
+            "pattern": reference_spec::TASK_ID_PATTERN,
+            "description": reference_spec::TASK_ID_DESCRIPTION,
+        }),
+    );
+    for field in reference_spec::task_fields() {
+        fields.insert(
+            field.name.to_string(),
+            reference_spec::field_schema_json(field, reference_spec::SchemaStyle::Task),
+        );
+    }
+    let schema = serde_json::json!({ "fields": fields });
 
     output::print_json(&schema);
     Ok(0)

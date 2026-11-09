@@ -27,6 +27,7 @@ pub mod github;
 pub mod item_id;
 pub mod platform;
 pub mod process;
+pub mod reference_spec;
 pub mod renumber;
 pub mod task_store;
 pub mod version;

@@ -1,3 +1,21 @@
+// FrameworkTree
+// spec_cmd.rs
+// ├── run()
+// ├── create()
+// ├── schema()
+// ├── get_current_mode()
+// ├── spec_sections_for_mode()
+// ├── spec_template()
+// ├── spec_template_with_hints()
+// ├── spec_template_inner()
+// ├── parse_spec_to_json()
+// ├── filter_json_by_mode()
+// ├── extract_section_first_line()
+// ├── extract_code_block()
+// ├── extract_table()
+// ├── extract_h2_sections()
+// └── extract_bullet_list()
+
 // dow/src/commands/
 // ├── spec_cmd.rs  -- dow spec (create/schema)
 //
@@ -8,8 +26,6 @@ use crate::cli::SpecCommands;
 use crate::core::{doc_root, yaml};
 use crate::error::DowError;
 use std::fs;
-
-const REF_SPEC: &str = include_str!("../../references/binary/.dev-doc/SPEC-FILE.md");
 
 pub fn run(command: SpecCommands, _human: bool) -> Result<i32, DowError> {
     match command {
@@ -42,7 +58,7 @@ fn create() -> Result<i32, DowError> {
 
 fn schema() -> Result<i32, DowError> {
     let mode = get_current_mode();
-    let mut parsed = parse_spec_to_json("spec", REF_SPEC);
+    let mut parsed = crate::core::reference_spec::spec_spec();
     filter_json_by_mode(&mut parsed, &mode);
     println!("{}", serde_json::to_string_pretty(&parsed).unwrap());
     Ok(0)

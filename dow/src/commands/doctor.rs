@@ -31,6 +31,7 @@
 // ├── strip_frontmatter_source()
 // ├── insert_item_types()
 // ├── insert_fm_field()
+// ├── summarize_fixed()
 // └── print_human()
 
 // dow/src/commands/
@@ -43,8 +44,8 @@
 // - fix.rs: auto-fix logic (--fix mode)
 //
 // Related Docs:
-// - [ISSUE Specification](../../references/binary/.dev-doc/ISSUE.md)
-// - [TASK Specification](../../references/binary/.dev-doc/TASK-FILE.md)
+// - [Issue contract](../../references/binary/.dev-doc/issue-spec.toml)
+// - [Task contract](../../references/binary/.dev-doc/task-spec.toml)
 
 use crate::cli::DoctorArgs;
 use crate::core::{doc_root, doc_validator, yaml};

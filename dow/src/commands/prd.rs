@@ -1,3 +1,20 @@
+// FrameworkTree
+// prd.rs
+// ├── run()
+// ├── create()
+// ├── schema()
+// ├── get_current_mode()
+// ├── prd_sections_for_mode()
+// ├── prd_template()
+// ├── prd_template_with_hints()
+// ├── parse_spec_to_json()
+// ├── filter_json_by_mode()
+// ├── extract_section_first_line()
+// ├── extract_code_block()
+// ├── extract_table()
+// ├── extract_h2_sections()
+// └── extract_bullet_list()
+
 // dow/src/commands/
 // ├── prd.rs  -- dow prd (create/schema)
 //
@@ -8,8 +25,6 @@ use crate::cli::PrdCommands;
 use crate::core::{doc_root, yaml};
 use crate::error::DowError;
 use std::fs;
-
-const REF_PRD: &str = include_str!("../../references/binary/.dev-doc/PRD-FILE.md");
 
 pub fn run(command: PrdCommands, _human: bool) -> Result<i32, DowError> {
     match command {
@@ -42,7 +57,7 @@ fn create() -> Result<i32, DowError> {
 
 fn schema() -> Result<i32, DowError> {
     let mode = get_current_mode();
-    let mut parsed = parse_spec_to_json("prd", REF_PRD);
+    let mut parsed = crate::core::reference_spec::prd_spec();
     filter_json_by_mode(&mut parsed, &mode);
     println!("{}", serde_json::to_string_pretty(&parsed).unwrap());
     Ok(0)

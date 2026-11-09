@@ -28,7 +28,7 @@ current work set automatically.
 
 ```bash
 dow issue create --title "..." --severity P1 --location "file:line" --desc "..." --type other \
-  --file '{"modify":["src/bug.rs"]}'
+  --files '{"modify":["src/bug.rs"]}'
 ```
 
 Also supports stdin JSON. The input can be one object or an array; an array is
@@ -48,7 +48,7 @@ and column. Use 'dow issue schema' for the authoritative field names, types, and
 allowed values.
 
 ```bash
-dow issue create --file '{"modify":["src/a.rs","src/b.rs"],"create":["tests/a.rs"]}'
+dow issue create --files '{"modify":["src/a.rs","src/b.rs"],"create":["tests/a.rs"]}'
 ```
 
 Use `dow issue schema` for the authoritative field definition. `files_test`,
@@ -69,7 +69,7 @@ To repair open issues, explicitly invoke /fix when ready.
 
 Nested `files` arrays support incremental syntax:
 ```bash
-dow issue update I001 --file '{"modify":["+new.rs","-old.rs"]}'
+dow issue update I001 --files '{"modify":["+new.rs","-old.rs"]}'
 ```
 Without `+`/`-` prefix = full replacement. An update cannot remove the last
 create/modify path.
