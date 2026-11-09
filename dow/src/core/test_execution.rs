@@ -70,10 +70,7 @@ pub(crate) enum TestStream {
 pub(crate) enum TestProgress {
     Started { label: String },
     Output { text: String },
-    Finished {
-        label: String,
-        outcome: TestOutcome,
-    },
+    Finished { label: String, outcome: TestOutcome },
 }
 
 impl TestSummary {
@@ -269,9 +266,7 @@ fn execute_plan(
             TestStream::Stdout => stdout_output.extend_from_slice(&line),
             TestStream::Stderr => stderr_output.extend_from_slice(&line),
         }
-        on_progress(TestProgress::Output {
-            text,
-        });
+        on_progress(TestProgress::Output { text });
     }
 
     let status = child.wait()?;

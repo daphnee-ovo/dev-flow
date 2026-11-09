@@ -4,8 +4,6 @@
 use crate::cli::{
     TaskCommands, TaskCreateArgs, TaskListArgs, TaskRemoveArgs, TaskReopenArgs, TaskUpdateArgs,
 };
-use crate::commands::test_execution::{TestOutcome, TestProgress};
-use crate::commands::test_runner;
 use crate::core::collections::{apply_incremental, compact_file_list};
 use crate::core::input_validation::{invalid_json_error, ValidationErrors};
 use crate::core::task::{
@@ -15,6 +13,8 @@ use crate::core::task::{
     strip_test_prefix, update_frontmatter_nums, validate_task_create_map, write_task_batch,
     TaskFiles, TaskFilesInput, TaskInput,
 };
+use crate::core::test_execution::{TestOutcome, TestProgress};
+use crate::core::test_runner;
 use crate::core::{claim, doc_root, item_id, reference_spec, task_store};
 use crate::error::DowError;
 use crate::output;
