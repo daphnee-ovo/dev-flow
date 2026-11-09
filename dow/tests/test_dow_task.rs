@@ -47,6 +47,20 @@ fn dow_cmd() -> String {
 // ─── Create Tests ────────────────────────────────────────────────────────────
 
 #[test]
+fn create_rejects_file_scopes_empty_after_expansion() {
+    let dir = tempfile::tempdir().unwrap();
+    setup_env(dir.path());
+    for files in [r#"{"modify":[""]}"#, r#"{"create":["   "]}"#, r#"{"modify":["{,}"]}"#] {
+        let output = Command::new(dow_cmd()).args([
+            "task", "create", "--title", "test", "--type", "fix", "--priority", "P1",
+            "--refs", "test", "--files", files, "--complexity", "S", "--done-when", "done",
+        ]).current_dir(dir.path()).output().unwrap();
+        assert!(!output.status.success(), "files: {files}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("non-empty"));
+    }
+}
+
+#[test]
 fn test_task_create_with_flags() {
     let dir = create_test_dir();
     setup_env(&dir);

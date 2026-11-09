@@ -31,6 +31,34 @@ fn setup_env(dir: &Path) -> std::path::PathBuf {
 // ─── create tests ────────────────────────────────────────────────────────────
 
 #[test]
+fn create_rejects_file_scopes_empty_after_expansion() {
+    let dir = tempfile::tempdir().unwrap();
+    setup_env(dir.path());
+    for files in [r#"{"modify":[""]}"#, r#"{"create":["   "]}"#, r#"{"modify":["{,}"]}"#] {
+        let output = Command::new(env!("CARGO_BIN_EXE_dow")).args([
+            "issue", "create", "--title", "test", "--severity", "P1", "--location", "a:1",
+            "--desc", "d", "--reproduce", "r", "--type", "test", "--files", files,
+        ]).current_dir(dir.path()).output().unwrap();
+        assert!(!output.status.success(), "files: {files}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("non-empty"));
+    }
+}
+
+#[test]
+fn doctor_fixes_invalid_issue_types_and_preserves_valid_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_env(dir.path());
+    let path = doc.join("issue/issue_2026-06-20.md");
+    fs::write(&path, "---\nnums: 3\n---\n\n- [ ] ISSUE-I001：invalid\n  - type: banana\n  - severity: P1\n  - location：a:1\n  - description：d\n  - reproduce：r\n  - fix：\n- [ ] ISSUE-I002：valid\n  - type: audit\n  - severity: P1\n  - location：b:1\n  - description：d\n  - reproduce：r\n  - fix：\n- [ ] ISSUE-I003：missing\n  - severity: P1\n  - location：c:1\n  - description：d\n  - reproduce：r\n  - fix：\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_dow")).args(["doctor", "--fix"]).current_dir(dir.path()).output().unwrap();
+    assert!(output.status.success(), "stdout: {} stderr: {}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    let content = fs::read_to_string(path).unwrap();
+    assert!(!content.contains("banana"));
+    assert_eq!(content.matches("- type: other").count(), 2);
+    assert!(content.contains("- type: audit"));
+}
+
+#[test]
 fn test_issue_create_with_flags() {
     let dir = tempfile::tempdir().unwrap();
     let doc = setup_env(dir.path());

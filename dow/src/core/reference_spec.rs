@@ -455,7 +455,11 @@ impl Contract {
                         object
                             .get(*property)
                             .and_then(Value::as_array)
-                            .is_some_and(|values| !values.is_empty())
+                            .is_some_and(|values| {
+                                let paths = values.iter().filter_map(Value::as_str)
+                                    .map(str::to_owned).collect();
+                                !crate::commands::task::expand_file_list(paths).is_empty()
+                            })
                     });
                     if has_scope {
                         None

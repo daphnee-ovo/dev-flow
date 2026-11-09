@@ -222,7 +222,7 @@ pub(crate) fn expand_file_list(files: Vec<String>) -> Vec<String> {
     files
         .into_iter()
         .flat_map(|f| expand_braces(&f))
-        .filter(|f| !f.is_empty())
+        .filter(|f| !f.trim().is_empty())
         .collect()
 }
 

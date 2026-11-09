@@ -48,7 +48,7 @@
 // - [Task contract](../../references/binary/.dev-doc/task-spec.toml)
 
 use crate::cli::DoctorArgs;
-use crate::core::{doc_root, doc_validator, yaml};
+use crate::core::{doc_root, doc_validator, reference_spec, yaml};
 use crate::core::item_id::ItemKind;
 use crate::error::DowError;
 use crate::output;
@@ -885,6 +885,13 @@ fn fix_issue_file(path: &Path) -> (Vec<String>, Vec<String>) {
         }
     }
 
+    let (with_valid_types, replaced) = replace_invalid_issue_types(&new_content);
+    if replaced > 0 {
+        new_content = with_valid_types;
+        needs_write = true;
+        fixed.push(format!("{}: replaced {} invalid type(s) with other", filename, replaced));
+    }
+
     if needs_write {
         if let Err(e) = fs::write(path, &new_content) {
             eprintln!("[dow doctor] warning: failed to write {}: {}", filename, e);
@@ -1245,6 +1252,29 @@ fn insert_item_types(content: &str, issue_type: &str) -> (String, usize) {
         result.push('\n');
     }
     (result, inserted)
+}
+
+fn replace_invalid_issue_types(content: &str) -> (String, usize) {
+    let mut in_item = false;
+    let mut replaced = 0;
+    let mut out = Vec::new();
+    for line in content.lines() {
+        if line.starts_with("- [ ]") || line.starts_with("- [x]") {
+            in_item = true;
+        }
+        let trimmed = line.trim();
+        let value = trimmed.strip_prefix("- type:").or_else(|| trimmed.strip_prefix("- type："));
+        if in_item && value.is_some_and(|value| !reference_spec::issue_types().contains(&value.trim())) {
+            let indent = &line[..line.len() - line.trim_start().len()];
+            out.push(format!("{}- type: other", indent));
+            replaced += 1;
+        } else {
+            out.push(line.to_string());
+        }
+    }
+    let mut result = out.join("\n");
+    if content.ends_with('\n') { result.push('\n'); }
+    (result, replaced)
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
