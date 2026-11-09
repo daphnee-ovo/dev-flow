@@ -8,13 +8,8 @@
 // ├── field_path()
 // ├── object()
 // ├── unknown_fields()
-// ├── required_string()
-// ├── optional_string()
-// ├── required_string_array()
 // ├── optional_string_array()
 // ├── string_array()
-// ├── required_bool()
-// ├── optional_bool()
 // ├── invalid_json_error()
 // ├── display_path()
 // └── json_type()
@@ -107,71 +102,6 @@ pub(crate) fn unknown_fields(
     }
 }
 
-pub(crate) fn required_string(
-    object: &Map<String, Value>,
-    field: &str,
-    path: &str,
-    errors: &mut ValidationErrors,
-) -> Option<String> {
-    let field_path = field_path(path, field);
-    match object.get(field) {
-        None => {
-            errors.push(format!(
-                "{}: missing (expected a string)",
-                display_path(&field_path)
-            ));
-            None
-        }
-        Some(value) => value.as_str().map(ToOwned::to_owned).or_else(|| {
-            errors.push(format!(
-                "{}: expected a string, got {}",
-                display_path(&field_path),
-                json_type(value)
-            ));
-            None
-        }),
-    }
-}
-
-pub(crate) fn optional_string(
-    object: &Map<String, Value>,
-    field: &str,
-    path: &str,
-    errors: &mut ValidationErrors,
-) -> Option<String> {
-    let field_path = field_path(path, field);
-    match object.get(field) {
-        None => None,
-        Some(value) => value.as_str().map(ToOwned::to_owned).or_else(|| {
-            errors.push(format!(
-                "{}: expected a string, got {}",
-                display_path(&field_path),
-                json_type(value)
-            ));
-            None
-        }),
-    }
-}
-
-pub(crate) fn required_string_array(
-    object: &Map<String, Value>,
-    field: &str,
-    path: &str,
-    errors: &mut ValidationErrors,
-) -> Option<Vec<String>> {
-    let field_path = field_path(path, field);
-    match object.get(field) {
-        None => {
-            errors.push(format!(
-                "{}: missing (expected an array of strings)",
-                display_path(&field_path)
-            ));
-            None
-        }
-        Some(value) => string_array(value, &field_path, errors),
-    }
-}
-
 pub(crate) fn optional_string_array(
     object: &Map<String, Value>,
     field: &str,
@@ -214,52 +144,6 @@ fn string_array(value: &Value, path: &str, errors: &mut ValidationErrors) -> Opt
         Some(result)
     } else {
         None
-    }
-}
-
-pub(crate) fn required_bool(
-    object: &Map<String, Value>,
-    field: &str,
-    path: &str,
-    errors: &mut ValidationErrors,
-) -> Option<bool> {
-    let field_path = field_path(path, field);
-    match object.get(field) {
-        None => {
-            errors.push(format!(
-                "{}: missing (expected a boolean)",
-                display_path(&field_path)
-            ));
-            None
-        }
-        Some(value) => value.as_bool().or_else(|| {
-            errors.push(format!(
-                "{}: expected a boolean, got {}",
-                display_path(&field_path),
-                json_type(value)
-            ));
-            None
-        }),
-    }
-}
-
-pub(crate) fn optional_bool(
-    object: &Map<String, Value>,
-    field: &str,
-    path: &str,
-    errors: &mut ValidationErrors,
-) -> Option<bool> {
-    let field_path = field_path(path, field);
-    match object.get(field) {
-        None => None,
-        Some(value) => value.as_bool().or_else(|| {
-            errors.push(format!(
-                "{}: expected a boolean, got {}",
-                display_path(&field_path),
-                json_type(value)
-            ));
-            None
-        }),
     }
 }
 

@@ -29,3 +29,4 @@
 ## 2026-11-09
 - 00:07 docs: Mark required fields and ID format in reference docs
 - 00:37 refactor: Use spec enums in dashboard
+- 16:28 refactor: generate task and issue contracts at build time

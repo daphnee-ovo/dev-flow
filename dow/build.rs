@@ -510,11 +510,6 @@ fn optional_string_array(
 
 fn emit_spec(out: &mut String, prefix: &str, spec: &Spec) {
     out.push_str(&format!(
-        "pub const {}_TITLE: &str = {};\n",
-        prefix,
-        rust_string(&spec.title)
-    ));
-    out.push_str(&format!(
         "pub const {}_{}: &str = {};\n",
         prefix,
         spec.id_key,

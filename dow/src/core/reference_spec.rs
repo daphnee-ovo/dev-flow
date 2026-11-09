@@ -3,15 +3,12 @@
 // ├── enum InputValue
 // ├── enum FieldKind
 // ├── struct FieldSpec
-// ├── issue_fields()
 // ├── task_fields()
 // ├── issue_types()
 // ├── issue_severities()
 // ├── task_types()
 // ├── task_priorities()
 // ├── task_complexities()
-// ├── issue_file_required()
-// ├── task_file_required()
 // ├── prd_spec()
 // ├── spec_spec()
 // ├── brainstorm_spec()
@@ -92,9 +89,6 @@ pub struct FieldSpec {
 
 include!(concat!(env!("OUT_DIR"), "/reference_spec_generated.rs"));
 
-pub fn issue_fields() -> &'static [FieldSpec] {
-    ISSUE_FIELDS
-}
 
 pub fn task_fields() -> &'static [FieldSpec] {
     TASK_FIELDS
@@ -121,13 +115,7 @@ pub fn task_complexities() -> &'static [&'static str] {
 }
 
 /// Field names that stored entries must contain to pass file validation.
-pub fn issue_file_required() -> Vec<&'static str> {
-    file_required_names(ISSUE_FIELDS)
-}
 
-pub fn task_file_required() -> Vec<&'static str> {
-    file_required_names(TASK_FIELDS)
-}
 
 pub fn prd_spec() -> Value {
     generated_json(PRD_JSON, "PRD")

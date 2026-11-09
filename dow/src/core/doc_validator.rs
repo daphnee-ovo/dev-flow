@@ -68,44 +68,11 @@ pub enum ErrorKind {
     InvalidFieldValue,
 }
 
-/// Validation rules from the generated issue contract
-struct IssueSpec {
-    valid_types: Vec<String>,
-    valid_severities: Vec<String>,
-}
-
-/// Validation rules from the generated task contract
-struct TaskSpec {
-    valid_priorities: Vec<String>,
-    valid_complexities: Vec<String>,
-    required_fields: Vec<String>,
-}
-
-fn issue_spec() -> IssueSpec {
-    IssueSpec {
-        valid_types: to_owned(reference_spec::issue_types()),
-        valid_severities: to_owned(reference_spec::issue_severities()),
-    }
-}
-
-fn task_spec() -> TaskSpec {
-    TaskSpec {
-        valid_priorities: to_owned(reference_spec::task_priorities()),
-        valid_complexities: to_owned(reference_spec::task_complexities()),
-        required_fields: to_owned(&reference_spec::task_file_required()),
-    }
-}
-
-fn to_owned(values: &[&str]) -> Vec<String> {
-    values.iter().map(|value| value.to_string()).collect()
-}
-
 // ==================== Validation Logic ====================
 
 /// Validate single issue file
 pub fn validate_issue_file(path: &Path) -> Vec<ValidationError> {
     let mut errors = Vec::new();
-    let spec = issue_spec();
     let filename = path
         .file_name()
         .unwrap_or_default()
@@ -123,14 +90,13 @@ pub fn validate_issue_file(path: &Path) -> Vec<ValidationError> {
         Err(_) => return errors,
     };
 
-    errors.extend(validate_issue_content(&filename, &content, &spec));
+    errors.extend(validate_issue_content(&filename, &content));
     errors
 }
 
 /// Validate single task file
 pub fn validate_task_file(path: &Path) -> Vec<ValidationError> {
     let mut errors = Vec::new();
-    let spec = task_spec();
     let filename = path
         .file_name()
         .unwrap_or_default()
@@ -150,7 +116,7 @@ pub fn validate_task_file(path: &Path) -> Vec<ValidationError> {
 
     // doc_root = parent of task file's parent (task/)
     let doc_root = path.parent().and_then(|p| p.parent());
-    errors.extend(validate_task_content(&filename, &content, &spec, doc_root));
+    errors.extend(validate_task_content(&filename, &content, doc_root));
     errors
 }
 
@@ -206,7 +172,7 @@ fn validate_task_filename(filename: &str) -> Option<ValidationError> {
 }
 
 /// Validate issue file content
-fn validate_issue_content(filename: &str, content: &str, _spec: &IssueSpec) -> Vec<ValidationError> {
+fn validate_issue_content(filename: &str, content: &str) -> Vec<ValidationError> {
     let mut errors = Vec::new();
 
     // Check YAML frontmatter
@@ -309,7 +275,6 @@ fn check_issue_item(
 fn validate_task_content(
     filename: &str,
     content: &str,
-    spec: &TaskSpec,
     doc_root: Option<&Path>,
 ) -> Vec<ValidationError> {
     let mut errors = Vec::new();
@@ -352,73 +317,67 @@ fn validate_task_content(
     // Check required fields and sequence for each task item
     let mut in_item = false;
     let mut item_title = String::new();
-    let mut found_fields: Vec<String> = Vec::new();
+    let mut found: reference_spec::InputMap = reference_spec::InputMap::new();
     let mut expected_task_seq = 1u32;
     let mut task_refs: Vec<String> = Vec::new();
-
+    let mut pending_list: Option<&'static str> = None;
     for line in content.lines() {
         if line.starts_with("- [ ]") || line.starts_with("- [x]") {
             // check previous item
-            check_task_item_fields(filename, &item_title, &found_fields, spec, &mut errors);
+            check_task_item_fields(filename, &item_title, &found, &mut errors);
             in_item = true;
             item_title = line[5..].trim().to_string();
-            found_fields.clear();
+            found.clear();
+            pending_list = None;
             // Validate task sequence: TASK-T + digits
             if let Some(e) = validate_task_item_seq(&item_title, expected_task_seq, filename) {
                 errors.push(e);
             }
             expected_task_seq += 1;
         } else if in_item {
-            // collect fields
-            let trimmed = line.trim_start();
-            if trimmed.starts_with("- priority:") {
-                found_fields.push("priority".into());
-                let val = trimmed.split("priority:").nth(1).unwrap_or("").trim();
-                if !spec.valid_priorities.iter().any(|p| p == val) {
-                    errors.push(ValidationError {
-                        file: filename.to_string(),
-                        kind: ErrorKind::InvalidFieldValue,
-                        message: format!(
-                            "task '{}' priority '{}' is invalid, valid values: {}",
-                            item_title,
-                            val,
-                            spec.valid_priorities.join("/")
-                        ),
-                        fixable: false,
-                    });
-                }
-            } else if trimmed.starts_with("- complexity:") {
-                found_fields.push("complexity".into());
-                let val = trimmed.split("complexity:").nth(1).unwrap_or("").trim();
-                if !spec.valid_complexities.iter().any(|c| c == val) {
-                    errors.push(ValidationError {
-                        file: filename.to_string(),
-                        kind: ErrorKind::InvalidFieldValue,
-                        message: format!(
-                            "task '{}' complexity '{}' is invalid, valid values: {}",
-                            item_title,
-                            val,
-                            spec.valid_complexities.join("/")
-                        ),
-                        fixable: false,
-                    });
-                }
-            } else if trimmed.starts_with("- done_when:") {
-                found_fields.push("done_when".into());
-            } else if trimmed.starts_with("- refs:") {
-                let val = trimmed.split("refs:").nth(1).unwrap_or("").trim();
-                // Collect SPEC-AC references
-                for part in val.split(',') {
-                    let r = part.trim();
-                    if r.starts_with("SPEC-AC-") {
-                        task_refs.push(r.to_string());
+            let trimmed = line.trim_start().trim_start_matches("- ");
+            let parsed = trimmed.split_once([':', '：']);
+            if let Some((key, value)) = parsed {
+                let key = key.trim();
+                let value = value.trim();
+                // Contract fields are collected generically, never by name.
+                if let Some(field) = reference_spec::task().field(key) {
+                    if field.kind == reference_spec::FieldKind::Array {
+                        // List fields are stored either inline or as "- item" lines.
+                        let items: Vec<String> = value
+                            .split(',')
+                            .map(str::trim)
+                            .filter(|item| !item.is_empty())
+                            .map(str::to_string)
+                            .collect();
+                        found.insert(field.name, reference_spec::InputValue::Values(items));
+                        pending_list = Some(field.name);
+                    } else {
+                        found.insert(
+                            field.name,
+                            reference_spec::InputValue::Text(value.to_string()),
+                        );
+                        pending_list = None;
                     }
+                }
+                // SPEC-AC references are collected for the SPEC.md cross-check.
+                if key == "refs" {
+                    for part in value.split(',') {
+                        let r = part.trim();
+                        if r.starts_with("SPEC-AC-") {
+                            task_refs.push(r.to_string());
+                        }
+                    }
+                }
+            } else if let Some(name) = pending_list {
+                if let Some(reference_spec::InputValue::Values(items)) = found.get_mut(name) {
+                    items.push(trimmed.trim().to_string());
                 }
             }
         }
     }
     // Last item
-    check_task_item_fields(filename, &item_title, &found_fields, spec, &mut errors);
+    check_task_item_fields(filename, &item_title, &found, &mut errors);
 
     // Validate that SPEC-AC refs exist in SPEC.md
     if !task_refs.is_empty() {
@@ -443,29 +402,38 @@ fn validate_task_content(
     errors
 }
 
+/// Check one stored task entry against the compile-time contract.
 fn check_task_item_fields(
     filename: &str,
     item_title: &str,
-    found_fields: &[String],
-    spec: &TaskSpec,
+    found: &reference_spec::InputMap,
     errors: &mut Vec<ValidationError>,
 ) {
     if item_title.is_empty() {
         return;
     }
-    for req in &spec.required_fields {
-        if !found_fields.iter().any(|f| f == req) {
-            errors.push(ValidationError {
-                file: filename.to_string(),
-                kind: ErrorKind::MissingRequiredField,
-                message: format!("task '{}' missing required field '{}'", item_title, req),
-                fixable: false,
-            });
-        }
+    for issue in reference_spec::task().validate_entry(found) {
+        let message = match issue.problem {
+            reference_spec::Problem::Missing => format!(
+                "task '{}' missing required field '{}'",
+                item_title, issue.field
+            ),
+            _ => format!(
+                "task '{}' {} value is invalid",
+                item_title, issue.field
+            ),
+        };
+        errors.push(ValidationError {
+            file: filename.to_string(),
+            kind: match issue.problem {
+                reference_spec::Problem::Missing => ErrorKind::MissingRequiredField,
+                _ => ErrorKind::InvalidFieldValue,
+            },
+            message,
+            fixable: false,
+        });
     }
 }
-
-// ==================== Batch validation ====================
 
 /// Validate all issue files in directory
 pub fn validate_all_issues(doc_root: &Path) -> Vec<ValidationError> {

@@ -25,7 +25,6 @@
 // ├── normalize_test_list()
 // ├── is_test_command()
 // ├── strip_test_prefix()
-// ├── validate_task_file_scope()
 // ├── scan_next_id()
 // ├── all_task_files_including_done()
 // ├── extract_task_id()
@@ -595,24 +594,6 @@ pub(crate) fn strip_test_prefix(entry: &str) -> &str {
         .unwrap_or(entry)
 }
 
-fn validate_task_file_scope(files: &TaskFilesInput, path: &str, errors: &mut ValidationErrors) {
-    let has_create = files
-        .create
-        .as_ref()
-        .is_some_and(|values| !values.is_empty());
-    let has_modify = files
-        .modify
-        .as_ref()
-        .is_some_and(|values| !values.is_empty());
-    if has_create || has_modify {
-        return;
-    }
-
-    errors.push(format!(
-        "{}: at least one non-empty files.create or files.modify path is required",
-        field_path(path, "files")
-    ));
-}
 
 
 fn scan_next_id(task_dir: &Path) -> usize {
