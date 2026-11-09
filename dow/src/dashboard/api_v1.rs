@@ -470,27 +470,8 @@ struct TaskListQuery {
     complexity: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct TaskCreateBody {
-    title: String,
-    r#type: String,
-    priority: String,
-    complexity: String,
-    #[serde(default)]
-    refs: String,
-    #[serde(default)]
-    files: Option<TaskFilesInput>,
-    #[serde(default)]
-    test: Vec<String>,
-    #[serde(default)]
-    depends_on: Vec<String>,
-    #[serde(default)]
-    parallel: bool,
-    #[serde(default)]
-    done_when: Vec<String>,
-}
-
 #[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
 struct TaskFilesInput {
     #[serde(default)]
     create: Vec<String>,
@@ -606,7 +587,7 @@ fn list_tasks(doc_root: &Path, query: &TaskListQuery) -> Result<TaskListResponse
 
 async fn handle_create_task(
     State(state): State<AppState>,
-    Json(body): Json<TaskCreateBody>,
+    Json(body): Json<serde_json::Value>,
 ) -> Result<(StatusCode, Json<TaskItemResponse>), ApiError> {
     let doc_root = state.doc_root.clone();
     tokio::task::spawn_blocking(move || create_task(&doc_root, body))
@@ -616,64 +597,18 @@ async fn handle_create_task(
 
 fn create_task(
     doc_root: &Path,
-    body: TaskCreateBody,
+    body: serde_json::Value,
 ) -> Result<(StatusCode, Json<TaskItemResponse>), ApiError> {
-    if body.title.trim().is_empty() {
-        return Err(ApiError::Validation(
-            "Field 'title' is required".to_string(),
-        ));
-    }
-
-    let valid_types = crate::core::reference_spec::task_types();
-    if !valid_types.contains(&body.r#type.as_str()) {
-        return Err(ApiError::Validation(format!(
-            "Invalid type '{}'. Allowed: {}",
-            body.r#type,
-            valid_types.join(", ")
-        )));
-    }
-
-    let valid_priorities = crate::core::reference_spec::task_priorities();
-    if !valid_priorities.contains(&body.priority.as_str()) {
-        return Err(ApiError::Validation(format!(
-            "Invalid priority '{}'. Allowed: {}",
-            body.priority,
-            valid_priorities.join(", ")
-        )));
-    }
-
-    let valid_complexities = crate::core::reference_spec::task_complexities();
-    if !valid_complexities.contains(&body.complexity.as_str()) {
-        return Err(ApiError::Validation(format!(
-            "Invalid complexity '{}'. Allowed: {}",
-            body.complexity,
-            valid_complexities.join(", ")
-        )));
-    }
-
-    let files = body.files.unwrap_or_default();
-    if files.create.is_empty() && files.modify.is_empty() {
-        return Err(ApiError::Validation(
-            "At least one file in 'files.create' or 'files.modify' is required".to_string(),
-        ));
-    }
-
-    let records = vec![crate::commands::task::TaskCreateRecord {
-        title: body.title.clone(),
-        task_type: body.r#type.clone(),
-        priority: body.priority.clone(),
-        refs: body.refs.clone(),
-        files_create: files.create.clone(),
-        files_modify: files.modify.clone(),
-        test: body.test.clone(),
-        depends_on: body.depends_on.clone(),
-        parallel: body.parallel,
-        complexity: body.complexity.clone(),
-        done_when: body.done_when.clone(),
-    }];
-
-    let ids = crate::commands::task::create_task_batch(records)
-        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let object = body
+        .as_object()
+        .ok_or_else(|| ApiError::Validation("Expected a task object".to_string()))?;
+    let ids = crate::commands::task::create_task_from_json(object).map_err(|error| {
+        if error.exit_code == 2 {
+            ApiError::Validation(error.to_string())
+        } else {
+            ApiError::Internal(error.to_string())
+        }
+    })?;
 
     let id = ids
         .into_iter()

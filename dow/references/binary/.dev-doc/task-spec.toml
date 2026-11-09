@@ -9,7 +9,7 @@ name = "title"
 required = true
 file_required = false
 kind = "string"
-description = "Task title (imperative form)"
+description = "A short imperative phrase describing the work to be done"
 
 [[fields]]
 name = "type"
@@ -39,7 +39,7 @@ name = "files"
 required = true
 file_required = false
 kind = "object"
-description = "File scope; at least one non-empty create or modify path is required"
+description = "File scope; at least one non-empty create or modify path must remain after brace expansion"
 properties = ["create", "modify"]
 
 [[fields]]

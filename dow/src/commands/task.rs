@@ -93,8 +93,7 @@ use crate::cli::{
     TaskCommands, TaskCreateArgs, TaskListArgs, TaskRemoveArgs, TaskReopenArgs, TaskUpdateArgs,
 };
 use crate::commands::input_validation::{
-    field_path, invalid_json_error, object, optional_string_array, unknown_fields,
-    ValidationErrors,
+    field_path, invalid_json_error, object, optional_string_array, unknown_fields, ValidationErrors,
 };
 use crate::commands::test_execution::{TestOutcome, TestProgress};
 use crate::commands::test_runner;
@@ -124,7 +123,6 @@ struct TaskInput {
     complexity: String,
     done_when: Vec<String>,
 }
-
 
 #[derive(Deserialize, Default, Clone)]
 #[serde(deny_unknown_fields)]
@@ -298,6 +296,14 @@ fn create(args: TaskCreateArgs, _human: bool) -> Result<i32, DowError> {
         ));
     }
 
+    let created_ids = write_task_batch(&tasks)?;
+    for id in &created_ids {
+        println!("{}", id);
+    }
+    Ok(0)
+}
+
+fn write_task_batch(tasks: &[TaskInput]) -> Result<Vec<String>, DowError> {
     let task_dir = resolve_task_dir()?;
     fs::create_dir_all(&task_dir)
         .map_err(|e| DowError::new(format!("cannot create task directory: {}", e), 1))?;
@@ -328,11 +334,7 @@ fn create(args: TaskCreateArgs, _human: bool) -> Result<i32, DowError> {
     fs::write(&batch_file, &content)
         .map_err(|e| DowError::new(format!("cannot write task file: {}", e), 1))?;
 
-    for id in &created_ids {
-        println!("{}", id);
-    }
-
-    Ok(0)
+    Ok(created_ids)
 }
 
 fn resolve_create_input(args: TaskCreateArgs) -> Result<Vec<TaskInput>, DowError> {
@@ -383,23 +385,16 @@ fn resolve_create_input(args: TaskCreateArgs) -> Result<Vec<TaskInput>, DowError
             let (input, conversion_issues) =
                 contract.input_from_json(&object, reference_spec::EntryPoint::Create);
             report_task_issues(&contract, &path, &input, &conversion_issues, &mut errors);
-            let validation_issues =
-                contract.validate_input(&input, reference_spec::EntryPoint::Create);
-            report_task_issues(&contract, &path, &input, &validation_issues, &mut errors);
+            let task = validate_task_create_map(&path, &input, &mut errors);
             if errors.len() == before {
-                if let Some(task) = task_input_from_map(&path, &input, &mut errors) {
+                if let Some(task) = task {
                     tasks.push(task);
                 }
             }
         }
     } else if !cli_input.is_empty() {
-        let before = errors.len();
-        let issues = contract.validate_input(&cli_input, reference_spec::EntryPoint::Create);
-        report_task_issues(&contract, "", &cli_input, &issues, &mut errors);
-        if errors.len() == before {
-            if let Some(task) = task_input_from_map("", &cli_input, &mut errors) {
-                tasks.push(task);
-            }
+        if let Some(task) = validate_task_create_map("", &cli_input, &mut errors) {
+            tasks.push(task);
         }
     }
 
@@ -408,6 +403,44 @@ fn resolve_create_input(args: TaskCreateArgs) -> Result<Vec<TaskInput>, DowError
         "run 'dow task schema' for the complete field contract, or pipe a JSON object with the required fields to stdin",
     )?;
     Ok(tasks)
+}
+
+fn validate_task_create_map(
+    path: &str,
+    input: &reference_spec::InputMap,
+    errors: &mut ValidationErrors,
+) -> Option<TaskInput> {
+    let before = errors.len();
+    let contract = reference_spec::task();
+    let issues = contract.validate_input(input, reference_spec::EntryPoint::Create);
+    report_task_issues(&contract, path, input, &issues, errors);
+    if input.contains_key("title") && task_text(input, "title").trim().is_empty() {
+        errors.push(format!(
+            "{}: title cannot be empty",
+            field_path(path, "title")
+        ));
+    }
+    if errors.len() != before {
+        return None;
+    }
+    task_input_from_map(path, input, errors)
+}
+
+/// Validate and create a task from a programmatic JSON request.
+pub(crate) fn create_task_from_json(
+    object: &serde_json::Map<String, Value>,
+) -> Result<Vec<String>, DowError> {
+    let contract = reference_spec::task();
+    let mut errors = ValidationErrors::default();
+    let (input, issues) = contract.input_from_json(object, reference_spec::EntryPoint::Create);
+    report_task_issues(&contract, "", &input, &issues, &mut errors);
+    let task = validate_task_create_map("", &input, &mut errors);
+    errors.finish(
+        "task create",
+        "run 'dow task schema' for the complete field contract",
+    )?;
+    let task = task.ok_or_else(|| DowError::new("task input could not be validated", 2))?;
+    write_task_batch(&[task])
 }
 
 fn report_task_issues(
@@ -516,8 +549,6 @@ fn read_stdin_if_available() -> Option<String> {
     }
 }
 
-
-
 fn parse_task_files_value(
     value: &Value,
     path: &str,
@@ -593,8 +624,6 @@ pub(crate) fn strip_test_prefix(entry: &str) -> &str {
         .or_else(|| entry.strip_prefix("file:"))
         .unwrap_or(entry)
 }
-
-
 
 fn scan_next_id(task_dir: &Path) -> usize {
     let mut max_id: usize = 0;
@@ -887,18 +916,20 @@ fn resolve_update_input(args: TaskUpdateArgs) -> Result<TaskUpdateInput, DowErro
     }
 
     let files = match input.get("files") {
-        Some(reference_spec::InputValue::Raw(raw)) => match serde_json::from_str::<Value>(raw.as_str()) {
-            Ok(value) => parse_task_files_value(&value, "files", &mut errors),
-            Err(error) => {
-                errors.push(format!(
-                    "files: invalid JSON at line {}, column {}: {}",
-                    error.line(),
-                    error.column(),
-                    error
-                ));
-                None
+        Some(reference_spec::InputValue::Raw(raw)) => {
+            match serde_json::from_str::<Value>(raw.as_str()) {
+                Ok(value) => parse_task_files_value(&value, "files", &mut errors),
+                Err(error) => {
+                    errors.push(format!(
+                        "files: invalid JSON at line {}, column {}: {}",
+                        error.line(),
+                        error.column(),
+                        error
+                    ));
+                    None
+                }
             }
-        },
+        }
         _ => None,
     };
 
@@ -2147,72 +2178,4 @@ pub(crate) fn get_all_task_details(doc_root: &Path) -> Vec<TaskDetail> {
     }
 
     results
-}
-
-// ─── Public API for programmatic task creation ───────────────────────────────
-
-/// Record for creating a task via API (mirrors TaskInput but with pub fields)
-pub(crate) struct TaskCreateRecord {
-    pub(crate) title: String,
-    pub(crate) task_type: String,
-    pub(crate) priority: String,
-    pub(crate) refs: String,
-    pub(crate) files_create: Vec<String>,
-    pub(crate) files_modify: Vec<String>,
-    pub(crate) test: Vec<String>,
-    pub(crate) depends_on: Vec<String>,
-    pub(crate) parallel: bool,
-    pub(crate) complexity: String,
-    pub(crate) done_when: Vec<String>,
-}
-
-/// Create tasks programmatically (used by dashboard API).
-/// Returns the list of created task IDs.
-pub(crate) fn create_task_batch(records: Vec<TaskCreateRecord>) -> Result<Vec<String>, DowError> {
-    if records.is_empty() {
-        return Err(DowError::new("at least one task record is required", 2));
-    }
-
-    let task_dir = resolve_task_dir()?;
-    fs::create_dir_all(&task_dir)
-        .map_err(|e| DowError::new(format!("cannot create task directory: {}", e), 1))?;
-
-    let next_id = scan_next_id(&task_dir);
-    let today = Local::now().format("%Y-%m-%d").to_string();
-    let batch_file = find_or_create_batch_file(&task_dir, &today)?;
-
-    let mut content = fs::read_to_string(&batch_file)
-        .map_err(|e| DowError::new(format!("cannot read task file: {}", e), 1))?;
-
-    let existing_count = count_tasks_in_content(&content);
-    let new_total = existing_count + records.len();
-
-    let mut created_ids = Vec::new();
-    for (i, record) in records.iter().enumerate() {
-        let id_num = next_id + i;
-        let id_str = format!("TASK-T{:03}", id_num);
-        let input = TaskInput {
-            title: record.title.clone(),
-            r#type: record.task_type.clone(),
-            priority: record.priority.clone(),
-            refs: record.refs.clone(),
-            files_create: record.files_create.clone(),
-            files_modify: record.files_modify.clone(),
-            test: record.test.clone(),
-            depends_on: record.depends_on.clone(),
-            parallel: record.parallel,
-            complexity: record.complexity.clone(),
-            done_when: record.done_when.clone(),
-        };
-        let entry = format_task_entry(&id_str, &input);
-        content.push_str(&entry);
-        created_ids.push(id_str);
-    }
-
-    content = update_frontmatter_nums(&content, new_total);
-
-    fs::write(&batch_file, &content)
-        .map_err(|e| DowError::new(format!("cannot write task file: {}", e), 1))?;
-
-    Ok(created_ids)
 }
