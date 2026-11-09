@@ -158,7 +158,9 @@ pub fn run(command: IssueCommands, human: bool) -> Result<i32, DowError> {
             ids,
             verbose,
             fields,
-        } => crate::commands::show::run(ids, Some(item_id::ItemKind::Issue), human, verbose, fields),
+        } => {
+            crate::commands::show::run(ids, Some(item_id::ItemKind::Issue), human, verbose, fields)
+        }
         IssueCommands::Close { ids } => {
             let ids: Vec<String> = ids.iter().map(|id| item_id::normalize_full(id)).collect();
             close_multi(&ids)
@@ -238,23 +240,16 @@ fn resolve_issue_create_input(args: IssueCreateArgs) -> Result<Vec<IssueCreateRe
             let (input, conversion_issues) =
                 contract.input_from_json(&object, reference_spec::EntryPoint::Create);
             report_input_issues(&contract, &path, &input, &conversion_issues, &mut errors);
-            let validation_issues =
-                contract.validate_input(&input, reference_spec::EntryPoint::Create);
-            report_input_issues(&contract, &path, &input, &validation_issues, &mut errors);
+            let record = validate_issue_create_map(&path, &input, &mut errors);
             if errors.len() == before {
-                if let Some(record) = record_from_input(&path, &input, &mut errors) {
+                if let Some(record) = record {
                     records.push(record);
                 }
             }
         }
     } else if !cli_input.is_empty() {
-        let before = errors.len();
-        let issues = contract.validate_input(&cli_input, reference_spec::EntryPoint::Create);
-        report_input_issues(&contract, "", &cli_input, &issues, &mut errors);
-        if errors.len() == before {
-            if let Some(record) = record_from_input("", &cli_input, &mut errors) {
-                records.push(record);
-            }
+        if let Some(record) = validate_issue_create_map("", &cli_input, &mut errors) {
+            records.push(record);
         }
     }
 
@@ -263,6 +258,43 @@ fn resolve_issue_create_input(args: IssueCreateArgs) -> Result<Vec<IssueCreateRe
         "run 'dow issue schema' for the complete field contract, or pipe a JSON object with the required fields to stdin",
     )?;
     Ok(records)
+}
+
+fn validate_issue_create_map(
+    path: &str,
+    input: &reference_spec::InputMap,
+    errors: &mut ValidationErrors,
+) -> Option<IssueCreateRecord> {
+    let before = errors.len();
+    let contract = reference_spec::issue();
+    let issues = contract.validate_input(input, reference_spec::EntryPoint::Create);
+    report_input_issues(&contract, path, input, &issues, errors);
+    if input.contains_key("title") && value_text(input, "title").trim().is_empty() {
+        errors.push(format!(
+            "{}: title cannot be empty",
+            field_path(path, "title")
+        ));
+    }
+    if errors.len() != before {
+        return None;
+    }
+    record_from_input(path, input, errors)
+}
+
+pub(crate) fn create_issue_from_json(
+    object: &serde_json::Map<String, Value>,
+) -> Result<Vec<String>, DowError> {
+    let contract = reference_spec::issue();
+    let mut errors = ValidationErrors::default();
+    let (input, issues) = contract.input_from_json(object, reference_spec::EntryPoint::Create);
+    report_input_issues(&contract, "", &input, &issues, &mut errors);
+    let record = validate_issue_create_map("", &input, &mut errors);
+    errors.finish(
+        "issue create",
+        "run 'dow issue schema' for the complete field contract",
+    )?;
+    let record = record.ok_or_else(|| DowError::new("issue input could not be validated", 2))?;
+    create_issue_batch(vec![record])
 }
 
 fn value_text(input: &reference_spec::InputMap, field: &str) -> String {
@@ -450,7 +482,10 @@ pub(crate) fn create_issue_batch(records: Vec<IssueCreateRecord>) -> Result<Vec<
         content.push('\n');
     }
     content.push_str(&entries);
-    let item_count = content.lines().filter(|line| line.starts_with("- [")).count();
+    let item_count = content
+        .lines()
+        .filter(|line| line.starts_with("- ["))
+        .count();
     content = update_issue_frontmatter_nums(&content, item_count);
 
     let temp_path = issue_dir.join(format!(".{}.tmp", filename));
@@ -599,20 +634,18 @@ fn resolve_issue_update_input(args: IssueUpdateArgs) -> Result<IssueUpdateInput,
     }
 
     let files = match input.get("files") {
-        Some(reference_spec::InputValue::Raw(raw)) => {
-            match serde_json::from_str::<Value>(raw) {
-                Ok(value) => parse_issue_files_value(&value, "files", &mut errors),
-                Err(error) => {
-                    errors.push(format!(
-                        "files: invalid JSON at line {}, column {}: {}",
-                        error.line(),
-                        error.column(),
-                        error
-                    ));
-                    None
-                }
+        Some(reference_spec::InputValue::Raw(raw)) => match serde_json::from_str::<Value>(raw) {
+            Ok(value) => parse_issue_files_value(&value, "files", &mut errors),
+            Err(error) => {
+                errors.push(format!(
+                    "files: invalid JSON at line {}, column {}: {}",
+                    error.line(),
+                    error.column(),
+                    error
+                ));
+                None
             }
-        }
+        },
         _ => None,
     };
 
@@ -1064,7 +1097,8 @@ pub(crate) fn show_value(id: &str, include_files: bool) -> Result<Value, DowErro
         description: parsed.description.clone(),
         reproduce: parsed.reproduce.clone(),
         fix: parsed.fix.clone(),
-        files: if !include_files && parsed.files_modify.is_empty() && parsed.files_create.is_empty() {
+        files: if !include_files && parsed.files_modify.is_empty() && parsed.files_create.is_empty()
+        {
             None
         } else {
             Some(IssueFilesOutput {
@@ -1250,17 +1284,17 @@ fn schema(_human: bool) -> Result<i32, DowError> {
 // ==================== Helpers ====================
 
 /// Parsed issue item fields
-struct ParsedIssueItem {
-    id: String,
-    title: String,
-    issue_type: String,
-    severity: String,
-    location: String,
-    description: String,
-    reproduce: String,
-    fix: String,
-    files_modify: Vec<String>,
-    files_create: Vec<String>,
+pub(crate) struct ParsedIssueItem {
+    pub(crate) id: String,
+    pub(crate) title: String,
+    pub(crate) issue_type: String,
+    pub(crate) severity: String,
+    pub(crate) location: String,
+    pub(crate) description: String,
+    pub(crate) reproduce: String,
+    pub(crate) fix: String,
+    pub(crate) files_modify: Vec<String>,
+    pub(crate) files_create: Vec<String>,
 }
 
 /// Find issue by ID across all issue files. Returns (file_path, matching_line, parsed_fields).
@@ -1291,144 +1325,176 @@ fn find_issue_by_id(
             Err(_) => continue,
         };
 
-        // Search for the matching ID line
-        let mut found_line: Option<String> = None;
-        let mut issue_type = String::new();
-        let mut severity = String::new();
-        let mut location = String::new();
-        let mut description = String::new();
-        let mut reproduce = String::new();
-        let mut fix = String::new();
-        let mut files_modify: Vec<String> = Vec::new();
-        let mut files_create: Vec<String> = Vec::new();
-        let mut in_target = false;
-        let mut last_field = "";
-
-        for line in content.lines() {
-            if (line.starts_with("- [ ]") || line.starts_with("- [x]"))
-                && line.contains(&normalized_id)
-            {
-                found_line = Some(line.to_string());
-                in_target = true;
-                last_field = "";
-            } else if in_target && (line.starts_with("- [ ]") || line.starts_with("- [x]")) {
-                break;
-            } else if in_target {
-                let trimmed = line.trim();
-                if trimmed.starts_with("- type:") || trimmed.starts_with("- type：") {
-                    issue_type = trimmed
-                        .splitn(2, |c| c == '：' || c == ':')
-                        .nth(1)
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
-                    last_field = "";
-                } else if trimmed.starts_with("- severity:") {
-                    severity = trimmed
-                        .split("severity:")
-                        .nth(1)
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
-                    last_field = "severity";
-                } else if trimmed.starts_with("- location") {
-                    let val = trimmed
-                        .splitn(2, |c| c == '：' || c == ':')
-                        .nth(1)
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
-                    location = val;
-                    last_field = "location";
-                } else if trimmed.starts_with("- description") {
-                    let val = trimmed
-                        .splitn(2, |c| c == '：' || c == ':')
-                        .nth(1)
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
-                    description = val;
-                    last_field = "description";
-                } else if trimmed.starts_with("- reproduce") {
-                    let val = trimmed
-                        .splitn(2, |c| c == '：' || c == ':')
-                        .nth(1)
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
-                    reproduce = val;
-                    last_field = "reproduce";
-                } else if trimmed.starts_with("- fix") {
-                    let val = trimmed
-                        .splitn(2, |c| c == '：' || c == ':')
-                        .nth(1)
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
-                    fix = val;
-                    last_field = "fix";
-                } else if trimmed.starts_with("- files_modify:") {
-                    files_modify = parse_inline_list(trimmed.splitn(2, ':').nth(1).unwrap_or(""));
-                    last_field = "";
-                } else if trimmed.starts_with("- files_create:") {
-                    files_create = parse_inline_list(trimmed.splitn(2, ':').nth(1).unwrap_or(""));
-                    last_field = "";
-                } else if !last_field.is_empty() {
-                    // 续行：非已知字段头的行属于上一个字段
-                    let continuation = if line.starts_with("    ") {
-                        &line[4..]
-                    } else {
-                        trimmed
-                    };
-                    match last_field {
-                        "description" => {
-                            description.push('\n');
-                            description.push_str(continuation);
-                        }
-                        "reproduce" => {
-                            reproduce.push('\n');
-                            reproduce.push_str(continuation);
-                        }
-                        "fix" => {
-                            fix.push('\n');
-                            fix.push_str(continuation);
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-
-        if let Some(ref line) = found_line {
-            // Extract title from the line: "- [ ] ISSUE-I001：title" or "- [x] ISSUE-I001：title"
-            let after_checkbox = &line[5..].trim().to_string();
-            let title = after_checkbox
-                .splitn(2, |c| c == '：' || c == ':')
-                .nth(1)
-                .unwrap_or("")
-                .trim()
-                .to_string();
-
-            return Ok((
-                entry.path(),
-                line.clone(),
-                ParsedIssueItem {
-                    id: normalized_id,
-                    title,
-                    issue_type,
-                    severity,
-                    location,
-                    description,
-                    reproduce,
-                    fix,
-                    files_modify,
-                    files_create,
-                },
-            ));
+        if let Some((line, parsed)) = parse_issue_detail(&content, &normalized_id) {
+            return Ok((entry.path(), line, parsed));
         }
     }
 
     Err(DowError::new(format!("Issue {} not found", id), 1))
+}
+
+fn parse_issue_detail(content: &str, normalized_id: &str) -> Option<(String, ParsedIssueItem)> {
+    // Search for the matching ID line
+    let mut found_line: Option<String> = None;
+    let mut issue_type = String::new();
+    let mut severity = String::new();
+    let mut location = String::new();
+    let mut description = String::new();
+    let mut reproduce = String::new();
+    let mut fix = String::new();
+    let mut files_modify: Vec<String> = Vec::new();
+    let mut files_create: Vec<String> = Vec::new();
+    let mut in_target = false;
+    let mut last_field = "";
+
+    for line in content.lines() {
+        if item_id::extract_from_line(line).is_some_and(|id| id.full() == normalized_id) {
+            found_line = Some(line.to_string());
+            in_target = true;
+            last_field = "";
+        } else if in_target && (line.starts_with("- [ ]") || line.starts_with("- [x]")) {
+            break;
+        } else if in_target {
+            let trimmed = line.trim();
+            if trimmed.starts_with("- type:") || trimmed.starts_with("- type：") {
+                issue_type = trimmed
+                    .splitn(2, |c| c == '：' || c == ':')
+                    .nth(1)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                last_field = "";
+            } else if trimmed.starts_with("- severity:") || trimmed.starts_with("- severity：") {
+                severity = trimmed
+                    .splitn(2, |c| c == '：' || c == ':')
+                    .nth(1)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                last_field = "severity";
+            } else if trimmed.starts_with("- location") {
+                let val = trimmed
+                    .splitn(2, |c| c == '：' || c == ':')
+                    .nth(1)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                location = val;
+                last_field = "location";
+            } else if trimmed.starts_with("- description") {
+                let val = trimmed
+                    .splitn(2, |c| c == '：' || c == ':')
+                    .nth(1)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                description = val;
+                last_field = "description";
+            } else if trimmed.starts_with("- reproduce") {
+                let val = trimmed
+                    .splitn(2, |c| c == '：' || c == ':')
+                    .nth(1)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                reproduce = val;
+                last_field = "reproduce";
+            } else if trimmed.starts_with("- fix") {
+                let val = trimmed
+                    .splitn(2, |c| c == '：' || c == ':')
+                    .nth(1)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                fix = val;
+                last_field = "fix";
+            } else if trimmed.starts_with("- files_modify:") {
+                files_modify = parse_inline_list(trimmed.splitn(2, ':').nth(1).unwrap_or(""));
+                last_field = "";
+            } else if trimmed.starts_with("- files_create:") {
+                files_create = parse_inline_list(trimmed.splitn(2, ':').nth(1).unwrap_or(""));
+                last_field = "";
+            } else if !last_field.is_empty() {
+                // 续行：非已知字段头的行属于上一个字段
+                let continuation = if line.starts_with("    ") {
+                    &line[4..]
+                } else {
+                    trimmed
+                };
+                match last_field {
+                    "description" => {
+                        description.push('\n');
+                        description.push_str(continuation);
+                    }
+                    "reproduce" => {
+                        reproduce.push('\n');
+                        reproduce.push_str(continuation);
+                    }
+                    "fix" => {
+                        fix.push('\n');
+                        fix.push_str(continuation);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    if let Some(ref line) = found_line {
+        // Extract title from the line: "- [ ] ISSUE-I001：title" or "- [x] ISSUE-I001：title"
+        let after_checkbox = &line[5..].trim().to_string();
+        let title = after_checkbox
+            .splitn(2, |c| c == '：' || c == ':')
+            .nth(1)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+
+        return Some((
+            line.clone(),
+            ParsedIssueItem {
+                id: normalized_id.to_string(),
+                title,
+                issue_type,
+                severity,
+                location,
+                description,
+                reproduce,
+                fix,
+                files_modify,
+                files_create,
+            },
+        ));
+    }
+    None
+}
+
+/// Parse issue entries with the same field rules used by CLI show and update.
+pub(crate) fn parse_issue_details(content: &str) -> Vec<(String, ParsedIssueItem)> {
+    let mut entries = Vec::new();
+    let mut start: Option<(usize, String)> = None;
+    for (offset, line) in content.split_inclusive('\n').scan(0, |offset, line| {
+        let current = *offset;
+        *offset += line.len();
+        Some((current, line))
+    }) {
+        if let Some(id) = item_id::extract_from_line(line) {
+            if let Some((previous, previous_id)) = start.take() {
+                if let Some(detail) = parse_issue_detail(&content[previous..offset], &previous_id) {
+                    entries.push(detail);
+                }
+            }
+            if id.kind == item_id::ItemKind::Issue {
+                start = Some((offset, id.full()));
+            }
+        }
+    }
+    if let Some((previous, previous_id)) = start {
+        if let Some(detail) = parse_issue_detail(&content[previous..], &previous_id) {
+            entries.push(detail);
+        }
+    }
+    entries
 }
 
 /// Get next available issue ID number across all issue files
@@ -1520,7 +1586,10 @@ fn parse_issue_items(content: &str) -> Vec<IssueListItem> {
         let (id, title) = match rest.find(|c| c == ':' || c == '：') {
             Some(pos) => (
                 rest[..pos].trim().to_string(),
-                rest[pos..].trim_start_matches(|c| c == ':' || c == '：').trim().to_string(),
+                rest[pos..]
+                    .trim_start_matches(|c| c == ':' || c == '：')
+                    .trim()
+                    .to_string(),
             ),
             None => (String::new(), rest.to_string()),
         };

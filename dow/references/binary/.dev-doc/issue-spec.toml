@@ -61,5 +61,5 @@ name = "files"
 required = true
 file_required = false
 kind = "object"
-description = "File scope; at least one non-empty create or modify list is required"
+description = "File scope; at least one non-empty create or modify path must remain after brace expansion"
 properties = ["create", "modify"]

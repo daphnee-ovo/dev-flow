@@ -99,7 +99,7 @@ use tokio_stream::wrappers::errors::BroadcastStreamRecvError;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
 
-use crate::commands::issue::{create_issue_batch, IssueCreateRecord};
+use crate::commands::issue;
 use crate::commands::task::get_all_task_details;
 use crate::core::{item_id, yaml};
 
@@ -830,26 +830,6 @@ struct IssueListQuery {
     issue_type: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct IssueCreateBody {
-    title: String,
-    severity: String,
-    #[serde(default)]
-    location: String,
-    #[serde(default)]
-    description: String,
-    #[serde(default)]
-    reproduce: String,
-    #[serde(rename = "type", default = "default_issue_type")]
-    issue_type: String,
-    #[serde(default)]
-    files: Option<IssueFilesInput>,
-}
-
-fn default_issue_type() -> String {
-    "other".to_string()
-}
-
 #[derive(Deserialize, Default)]
 struct IssueFilesInput {
     #[serde(default)]
@@ -955,7 +935,7 @@ fn list_issues(doc_root: &Path, query: &IssueListQuery) -> Result<IssueListRespo
 
 async fn handle_create_issue(
     State(state): State<AppState>,
-    Json(body): Json<IssueCreateBody>,
+    Json(body): Json<serde_json::Value>,
 ) -> Result<(StatusCode, Json<IssueItemResponse>), ApiError> {
     let doc_root = state.doc_root.clone();
     tokio::task::spawn_blocking(move || create_issue(&doc_root, body))
@@ -965,51 +945,26 @@ async fn handle_create_issue(
 
 fn create_issue(
     doc_root: &Path,
-    body: IssueCreateBody,
+    mut body: serde_json::Value,
 ) -> Result<(StatusCode, Json<IssueItemResponse>), ApiError> {
-    if body.title.trim().is_empty() {
-        return Err(ApiError::Validation(
-            "Field 'title' is required".to_string(),
-        ));
+    let object = body
+        .as_object_mut()
+        .ok_or_else(|| ApiError::Validation("Expected an issue object".to_string()))?;
+    if let Some(description) = object.remove("description") {
+        if object.contains_key("desc") {
+            return Err(ApiError::Validation(
+                "Use only one of 'desc' and 'description'".to_string(),
+            ));
+        }
+        object.insert("desc".to_string(), description);
     }
-
-    let valid_severities = crate::core::reference_spec::issue_severities();
-    if !valid_severities.contains(&body.severity.as_str()) {
-        return Err(ApiError::Validation(format!(
-            "Invalid severity '{}'. Allowed: {}",
-            body.severity,
-            valid_severities.join(", ")
-        )));
-    }
-
-    let valid_types = crate::core::reference_spec::issue_types();
-    if !valid_types.contains(&body.issue_type.as_str()) {
-        return Err(ApiError::Validation(format!(
-            "Invalid type '{}'. Allowed: {}",
-            body.issue_type,
-            valid_types.join(", ")
-        )));
-    }
-
-    let files = body.files.unwrap_or_default();
-    if files.create.is_empty() && files.modify.is_empty() {
-        return Err(ApiError::Validation(
-            "At least one file in 'files.create' or 'files.modify' is required".to_string(),
-        ));
-    }
-
-    let record = IssueCreateRecord {
-        title: body.title,
-        severity: body.severity,
-        location: body.location,
-        desc: body.description,
-        issue_type: body.issue_type,
-        reproduce: body.reproduce,
-        files_modify: files.modify,
-        files_create: files.create,
-    };
-
-    let ids = create_issue_batch(vec![record]).map_err(|e| ApiError::Internal(e.to_string()))?;
+    let ids = issue::create_issue_from_json(object).map_err(|error| {
+        if error.exit_code == 2 {
+            ApiError::Validation(error.to_string())
+        } else {
+            ApiError::Internal(error.to_string())
+        }
+    })?;
 
     let id = ids
         .into_iter()
@@ -1522,141 +1477,31 @@ fn get_all_issue_details(doc_root: &Path) -> Vec<IssueDetail> {
     let mut issues = Vec::new();
     for entry in entries {
         if let Ok(content) = fs::read_to_string(entry.path()) {
-            issues.extend(parse_issues_detail(&content));
+            issues.extend(issue::parse_issue_details(&content).into_iter().map(
+                |(line, parsed)| {
+                    IssueDetail {
+                        id: parsed.id,
+                        title: parsed.title,
+                        severity: parsed.severity,
+                        status: if line.starts_with("- [x]") {
+                            "closed"
+                        } else {
+                            "open"
+                        }
+                        .to_string(),
+                        location: parsed.location,
+                        description: parsed.description,
+                        reproduce: parsed.reproduce,
+                        issue_type: parsed.issue_type,
+                        fix: parsed.fix,
+                        files_create: parsed.files_create,
+                        files_modify: parsed.files_modify,
+                    }
+                },
+            ));
         }
     }
     issues
-}
-
-fn parse_issues_detail(content: &str) -> Vec<IssueDetail> {
-    let mut issues = Vec::new();
-    let lines: Vec<&str> = content.lines().collect();
-
-    for (i, line) in lines.iter().enumerate() {
-        let trimmed = line.trim();
-        let (is_closed, id, title) = if let Some(rest) = trimmed.strip_prefix("- [ ] ") {
-            if let Some((id, title)) = split_id_title_issue(rest) {
-                (false, id, title)
-            } else {
-                continue;
-            }
-        } else if let Some(rest) = trimmed.strip_prefix("- [x] ") {
-            if let Some((id, title)) = split_id_title_issue(rest) {
-                (true, id, title)
-            } else {
-                continue;
-            }
-        } else {
-            continue;
-        };
-
-        let mut issue_type = String::new();
-        let mut severity = String::new();
-        let mut location = String::new();
-        let mut description = String::new();
-        let mut reproduce = String::new();
-        let mut fix = String::new();
-        let mut files_modify = Vec::new();
-        let mut files_create = Vec::new();
-        let mut last_field = "";
-
-        for j in (i + 1)..lines.len() {
-            let sub = lines[j].trim();
-            if sub.starts_with("- [ ]") || sub.starts_with("- [x]") {
-                break;
-            }
-            if sub.starts_with("- type:") || sub.starts_with("- type：") {
-                issue_type = extract_field_value(sub);
-                last_field = "";
-            } else if sub.starts_with("- severity:") || sub.starts_with("- severity：") {
-                severity = extract_field_value(sub);
-                last_field = "severity";
-            } else if sub.starts_with("- location:") || sub.starts_with("- location：") {
-                location = extract_field_value(sub);
-                last_field = "location";
-            } else if sub.starts_with("- description:") || sub.starts_with("- description：") {
-                description = extract_field_value(sub);
-                last_field = "description";
-            } else if sub.starts_with("- reproduce:") || sub.starts_with("- reproduce：") {
-                reproduce = extract_field_value(sub);
-                last_field = "reproduce";
-            } else if sub.starts_with("- fix:") || sub.starts_with("- fix：") {
-                fix = extract_field_value(sub);
-                last_field = "fix";
-            } else if sub.starts_with("- files_modify:") {
-                files_modify =
-                    parse_inline_list_api(sub.split_once(':').map(|(_, v)| v).unwrap_or(""));
-                last_field = "";
-            } else if sub.starts_with("- files_create:") {
-                files_create =
-                    parse_inline_list_api(sub.split_once(':').map(|(_, v)| v).unwrap_or(""));
-                last_field = "";
-            } else if last_field == "description" {
-                description.push('\n');
-                description.push_str(sub);
-            } else {
-                last_field = "";
-            }
-        }
-
-        issues.push(IssueDetail {
-            id,
-            title,
-            severity,
-            status: if is_closed {
-                "closed".to_string()
-            } else {
-                "open".to_string()
-            },
-            location,
-            description,
-            reproduce,
-            issue_type,
-            fix,
-            files_create,
-            files_modify,
-        });
-    }
-
-    issues
-}
-
-fn extract_field_value(line: &str) -> String {
-    // Handle both ASCII colon and full-width colon
-    let after_prefix = line.trim_start_matches("- ");
-    if let Some(pos) = after_prefix.find(':') {
-        after_prefix[pos + 1..].trim().to_string()
-    } else if let Some(pos) = after_prefix.find('：') {
-        after_prefix[pos + '：'.len_utf8()..].trim().to_string()
-    } else {
-        String::new()
-    }
-}
-
-fn split_id_title_issue(rest: &str) -> Option<(String, String)> {
-    for sep in &[":", "："] {
-        if let Some(pos) = rest.find(sep) {
-            let id = rest[..pos].trim().to_string();
-            if !id.starts_with("ISSUE-") {
-                return None;
-            }
-            let title = rest[pos + sep.len()..].trim().to_string();
-            return Some((id, title));
-        }
-    }
-    None
-}
-
-fn parse_inline_list_api(s: &str) -> Vec<String> {
-    let s = s.trim();
-    if s == "[]" || s.is_empty() {
-        return vec![];
-    }
-    let s = s.trim_start_matches('[').trim_end_matches(']');
-    s.split(',')
-        .map(|item| item.trim().trim_matches('"').trim_matches('\'').to_string())
-        .filter(|item| !item.is_empty())
-        .collect()
 }
 
 /// Remove a checklist entry (and its sub-fields) from markdown content
