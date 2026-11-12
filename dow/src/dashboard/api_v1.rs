@@ -1183,10 +1183,6 @@ async fn handle_post_changelog(
     State(state): State<AppState>,
     Json(body): Json<ChangelogAddBody>,
 ) -> Result<(StatusCode, Json<ChangelogAddResponse>), ApiError> {
-    if body.text.trim().is_empty() {
-        return Err(ApiError::Validation("Field 'text' is required".to_string()));
-    }
-
     let doc_root = state.doc_root.clone();
     let text = body.text.clone();
     tokio::task::spawn_blocking(move || add_changelog_entry(&doc_root, &text))
@@ -1198,39 +1194,13 @@ fn add_changelog_entry(
     doc_root: &Path,
     text: &str,
 ) -> Result<(StatusCode, Json<ChangelogAddResponse>), ApiError> {
-    let path = doc_root.join("CHANGELOG.md");
-    let now = chrono::Local::now();
-    let today = now.format("%Y-%m-%d").to_string();
-    let time = now.format("%H:%M").to_string();
-    let entry = format!("- {} {}", time, text);
-
-    if !path.exists() {
-        let content = format!("# Changelog\n\n## {}\n{}\n", today, entry);
-        fs::write(&path, content).map_err(|e| ApiError::Internal(e.to_string()))?;
-    } else {
-        let content = fs::read_to_string(&path).map_err(|e| ApiError::Internal(e.to_string()))?;
-
-        let today_header = format!("## {}", today);
-        let new_content = if content.contains(&today_header) {
-            content.replacen(&today_header, &format!("{}\n{}", today_header, entry), 1)
+    let entry = crate::core::changelog::add(doc_root, text).map_err(|error| {
+        if error.exit_code == 2 {
+            ApiError::Validation(error.message)
         } else {
-            // Insert new date section after the title
-            let insert_pos = content.find("\n\n").unwrap_or(content.len());
-            format!(
-                "{}\n\n## {}\n{}{}",
-                &content[..insert_pos],
-                today,
-                entry,
-                if insert_pos < content.len() {
-                    &content[insert_pos..]
-                } else {
-                    "\n"
-                }
-            )
-        };
-
-        fs::write(&path, new_content).map_err(|e| ApiError::Internal(e.to_string()))?;
-    }
+            ApiError::Internal(error.message)
+        }
+    })?;
 
     Ok((
         StatusCode::CREATED,

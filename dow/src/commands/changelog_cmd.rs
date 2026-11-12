@@ -5,13 +5,11 @@
 // - [CHANGELOG spec](../../references/binary/.dev-doc/CHANGELOG.md)
 
 use crate::cli::{ChangelogAddArgs, ChangelogCommands};
-use crate::core::doc_root;
+use crate::core::{changelog, doc_root};
 use crate::error::DowError;
 use crate::output;
-use chrono::Local;
 use serde_json::json;
 use std::fs;
-
 
 pub fn run(command: ChangelogCommands, human: bool) -> Result<i32, DowError> {
     match command {
@@ -41,10 +39,7 @@ fn list(human: bool) -> Result<i32, DowError> {
     for line in content.lines() {
         if line.starts_with("## ") {
             let header = line.strip_prefix("## ").unwrap_or("").trim();
-            if header.len() >= 10
-                && header.as_bytes()[4] == b'-'
-                && header.as_bytes()[7] == b'-'
-            {
+            if header.len() >= 10 && header.as_bytes()[4] == b'-' && header.as_bytes()[7] == b'-' {
                 current_date = Some(&line[3..13]);
             }
             continue;
@@ -88,57 +83,8 @@ fn list(human: bool) -> Result<i32, DowError> {
 
 fn add(args: ChangelogAddArgs) -> Result<i32, DowError> {
     let doc_root_path = doc_root::resolve(crate::core::DOC_DIR);
-    let path = doc_root_path.join("CHANGELOG.md");
-
-    // Create CHANGELOG.md if it doesn't exist
-    if !path.exists() {
-        fs::write(&path, "# Changelog\n").map_err(|e| DowError::new(e.to_string(), 1))?;
-    }
-
-    let content = fs::read_to_string(&path).map_err(|e| DowError::new(e.to_string(), 1))?;
-
-    let today = Local::now().format("%Y-%m-%d").to_string();
-    let new_entry = format!("- {} {}", today, args.text);
-
-    // Append entry after the header (after the first non-empty line following "# Changelog")
-    let mut lines: Vec<&str> = content.lines().collect();
-    let insert_pos = find_insert_position(&lines);
-    lines.insert(insert_pos, &new_entry);
-
-    let result = lines.join("\n");
-    // Ensure trailing newline
-    let result = if result.ends_with('\n') {
-        result
-    } else {
-        format!("{}\n", result)
-    };
-
-    fs::write(&path, result).map_err(|e| DowError::new(e.to_string(), 1))?;
-
-    // Silent on success
+    changelog::add(&doc_root_path, &args.text)?;
     Ok(0)
-}
-
-/// Find the position to insert a new changelog entry (after header, before existing entries)
-fn find_insert_position(lines: &[&str]) -> usize {
-    // Find the first line after the "# Changelog" header and any blank lines
-    let mut past_header = false;
-    for (i, line) in lines.iter().enumerate() {
-        if line.starts_with("# ") {
-            past_header = true;
-            continue;
-        }
-        if past_header {
-            // Skip blank lines after header
-            if line.trim().is_empty() {
-                continue;
-            }
-            // Found the first content line; insert before it
-            return i;
-        }
-    }
-    // If no content found, append at end
-    lines.len()
 }
 
 fn schema() -> Result<i32, DowError> {

@@ -6,6 +6,7 @@ pub const DOC_DIR_LEGACY: &str = "dev-doc";
 
 pub mod agent_registry;
 pub mod archive_db;
+pub(crate) mod changelog;
 pub mod claim;
 pub(crate) mod collections;
 pub mod config;
