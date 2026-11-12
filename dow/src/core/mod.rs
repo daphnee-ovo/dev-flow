@@ -19,6 +19,7 @@ pub mod platform;
 pub mod process;
 pub mod reference_spec;
 pub mod renumber;
+pub(crate) mod status;
 pub(crate) mod task;
 pub mod task_store;
 pub(crate) mod test_adapters;

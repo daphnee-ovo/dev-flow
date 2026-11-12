@@ -46,6 +46,10 @@ pub fn get(path: &Path, key: &str) -> std::io::Result<Option<String>> {
 /// Delete line when optional field value is empty; required fields cannot be set empty
 pub fn set(path: &Path, key: &str, value: &str) -> std::io::Result<()> {
     let content = fs::read_to_string(path)?;
+    fs::write(path, set_in_content(&content, key, value))
+}
+
+pub(crate) fn set_in_content(content: &str, key: &str, value: &str) -> String {
     let optional_fields = ["goals_minor", "goals_major", "exec_mode"];
     let is_delete = value.is_empty() && optional_fields.contains(&key);
     let mut found = false;
@@ -94,7 +98,7 @@ pub fn set(path: &Path, key: &str, value: &str) -> std::io::Result<()> {
     if !output.ends_with('\n') {
         output.push('\n');
     }
-    fs::write(path, output)
+    output
 }
 
 /// Read array field (e.g., `  - item` list under docs:)

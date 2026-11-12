@@ -266,16 +266,6 @@ struct StatusResponse {
     started: String,
 }
 
-#[derive(Deserialize)]
-struct StatusPatchBody {
-    phase: Option<String>,
-    mode: Option<String>,
-    exec_mode: Option<String>,
-    name: Option<String>,
-    goals_minor: Option<String>,
-    goals_major: Option<String>,
-}
-
 async fn handle_get_status(
     State(state): State<AppState>,
 ) -> Result<Json<StatusResponse>, ApiError> {
@@ -316,7 +306,7 @@ fn get_status_data(doc_root: &Path) -> Result<StatusResponse, ApiError> {
 
 async fn handle_patch_status(
     State(state): State<AppState>,
-    Json(body): Json<StatusPatchBody>,
+    Json(body): Json<crate::core::status::StatusUpdate>,
 ) -> Result<Json<StatusResponse>, ApiError> {
     let doc_root = state.doc_root.clone();
     tokio::task::spawn_blocking(move || patch_status(&doc_root, body))
@@ -324,61 +314,20 @@ async fn handle_patch_status(
         .map_err(|e| ApiError::Internal(e.to_string()))?
 }
 
-fn patch_status(doc_root: &Path, body: StatusPatchBody) -> Result<Json<StatusResponse>, ApiError> {
-    let status_file = doc_root.join("STATUS.yaml");
-    if !status_file.exists() {
+fn patch_status(
+    doc_root: &Path,
+    body: crate::core::status::StatusUpdate,
+) -> Result<Json<StatusResponse>, ApiError> {
+    if !doc_root.join("STATUS.yaml").exists() {
         return Err(ApiError::NotFound("STATUS.yaml not found".to_string()));
     }
-
-    let allowed_phases = ["BRAINSTORM", "PRD", "SPEC", "TASK", "DEV", "TEST", "DONE"];
-    let allowed_modes = ["full", "quick", "fast", "mvp"];
-
-    if let Some(ref phase) = body.phase {
-        let upper = phase.to_uppercase();
-        if !allowed_phases.contains(&upper.as_str()) {
-            return Err(ApiError::Validation(format!(
-                "Invalid phase '{}'. Allowed: {}",
-                phase,
-                allowed_phases.join(", ")
-            )));
+    crate::core::status::update(doc_root, body).map_err(|error| {
+        if error.exit_code == 2 {
+            ApiError::Internal(error.message)
+        } else {
+            ApiError::Validation(error.message)
         }
-        yaml::set(&status_file, "phase", &upper).map_err(|e| ApiError::Internal(e.to_string()))?;
-    }
-
-    if let Some(ref mode) = body.mode {
-        if !allowed_modes.contains(&mode.as_str()) {
-            return Err(ApiError::Validation(format!(
-                "Invalid mode '{}'. Allowed: {}",
-                mode,
-                allowed_modes.join(", ")
-            )));
-        }
-        yaml::set(&status_file, "mode", mode).map_err(|e| ApiError::Internal(e.to_string()))?;
-    }
-
-    if let Some(ref exec_mode) = body.exec_mode {
-        yaml::set(&status_file, "exec_mode", exec_mode)
-            .map_err(|e| ApiError::Internal(e.to_string()))?;
-    }
-
-    if let Some(ref name) = body.name {
-        yaml::set(&status_file, "name", name).map_err(|e| ApiError::Internal(e.to_string()))?;
-    }
-
-    if let Some(ref goals_minor) = body.goals_minor {
-        yaml::set(&status_file, "goals_minor", goals_minor)
-            .map_err(|e| ApiError::Internal(e.to_string()))?;
-    }
-
-    if let Some(ref goals_major) = body.goals_major {
-        yaml::set(&status_file, "goals_major", goals_major)
-            .map_err(|e| ApiError::Internal(e.to_string()))?;
-    }
-
-    // Update timestamp
-    let now = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
-    let _ = yaml::set(&status_file, "updated", &now);
-
+    })?;
     get_status_data(doc_root).map(Json)
 }
 
