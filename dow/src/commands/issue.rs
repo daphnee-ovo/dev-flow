@@ -5,21 +5,19 @@ use crate::cli::{
     IssueCommands, IssueCreateArgs, IssueListArgs, IssueRemoveArgs, IssueReopenArgs,
     IssueUpdateArgs,
 };
-use crate::core::collections::{apply_incremental, compact_file_list};
+use crate::core::collections::compact_file_list;
 use crate::core::input_validation::{invalid_json_error, ValidationErrors};
 use crate::core::issue::{
-    create_issue_batch, format_multiline_field, normalize_issue_files, parse_issue_detail,
-    parse_issue_files_value, report_input_issues, update_issue_frontmatter_nums,
-    validate_issue_create_map, IssueCreateRecord, IssueFilesInput, ParsedIssueItem,
+    create_issue_batch, find_issue_by_id, report_input_issues, validate_issue_create_map,
+    IssueCreateRecord, IssueUpdateInput,
 };
-use crate::core::{claim, doc_root, doc_validator, item_id, reference_spec};
+use crate::core::{doc_root, doc_validator, item_id, reference_spec};
 use crate::error::DowError;
 use crate::output;
 use serde::Serialize;
 use serde_json::Value;
 use std::fs;
 use std::io::Read as IoRead;
-use std::path::PathBuf;
 
 #[derive(Serialize)]
 struct IssueListItem {
@@ -56,14 +54,6 @@ struct IssueShowOutput {
     files: Option<IssueFilesOutput>,
     status: String,
     file: String,
-}
-
-#[derive(Serialize)]
-struct IssueReopenPreview {
-    id: String,
-    impact: String,
-    confirm_token: String,
-    command: String,
 }
 
 pub fn run(command: IssueCommands, human: bool) -> Result<i32, DowError> {
@@ -204,80 +194,10 @@ fn read_issue_stdin_if_available() -> Option<String> {
 
 // ─── Update ─────────────────────────────────────────────────────────────────
 
-#[derive(Default)]
-struct IssueUpdateInput {
-    title: Option<String>,
-    severity: Option<String>,
-    location: Option<String>,
-    desc: Option<String>,
-    reproduce: Option<String>,
-    fix: Option<String>,
-    files: Option<IssueFilesInput>,
-}
-
 fn update(args: IssueUpdateArgs) -> Result<i32, DowError> {
     let id = args.id.clone();
-    let mut input = resolve_issue_update_input(args)?;
-
-    if let Some(files) = input.files.as_mut() {
-        normalize_issue_files(files);
-    }
-
-    let doc_root_path = doc_root::resolve(crate::core::DOC_DIR);
-    let issue_dir = doc_root_path.join("issue");
-
-    let (file_path, line_content, parsed) = find_issue_by_id(&issue_dir, &id)?;
-
-    if line_content.starts_with("- [x]") {
-        return Err(DowError::new(
-            format!("cannot update closed issue {} (use 'reopen' first)", id),
-            1,
-        ));
-    }
-
-    // Merge fields (array fields use incremental logic)
-    let new_title = input.title.clone().unwrap_or(parsed.title.clone());
-    let new_severity = input.severity.clone().unwrap_or(parsed.severity.clone());
-    let new_location = input.location.clone().unwrap_or(parsed.location.clone());
-    let new_desc = input.desc.clone().unwrap_or(parsed.description.clone());
-    let new_reproduce = input.reproduce.clone().unwrap_or(parsed.reproduce.clone());
-    let new_fix = input.fix.clone().unwrap_or(parsed.fix.clone());
-    let new_files_modify = match input.files.as_ref().and_then(|files| files.modify.clone()) {
-        Some(values) => apply_incremental(values, parsed.files_modify.clone()),
-        None => parsed.files_modify.clone(),
-    };
-    let new_files_create = match input.files.as_ref().and_then(|files| files.create.clone()) {
-        Some(values) => apply_incremental(values, parsed.files_create.clone()),
-        None => parsed.files_create.clone(),
-    };
-    if input.files.is_some() && new_files_modify.is_empty() && new_files_create.is_empty() {
-        return Err(DowError::new(
-            "issue update cannot remove the last files.create/files.modify path",
-            2,
-        ));
-    }
-
-    // Rebuild the entry
-    let content = fs::read_to_string(&file_path)
-        .map_err(|e| DowError::new(format!("cannot read issue file: {}", e), 1))?;
-
-    let new_content = replace_issue_entry_in_content(
-        &content,
-        &parsed.id,
-        &new_title,
-        &parsed.issue_type,
-        &new_severity,
-        &new_location,
-        &new_desc,
-        &new_reproduce,
-        &new_fix,
-        &new_files_modify,
-        &new_files_create,
-    );
-
-    fs::write(&file_path, &new_content)
-        .map_err(|e| DowError::new(format!("cannot write issue file: {}", e), 1))?;
-
+    let input = resolve_issue_update_input(args)?;
+    crate::core::issue::update_issue(&id, input)?;
     Ok(0)
 }
 
@@ -317,335 +237,28 @@ fn resolve_issue_update_input(args: IssueUpdateArgs) -> Result<IssueUpdateInput,
         cli_input
     };
 
-    if input.is_empty() && errors.len() == 0 {
-        errors.push(
-            "no fields to update; provide at least one of title, severity, location, desc, reproduce, fix, or files",
-        );
-    }
-    if !input.is_empty() {
-        let issues = contract.validate_input(&input, reference_spec::EntryPoint::Update);
-        report_input_issues(&contract, "", &input, &issues, &mut errors);
-    }
-
-    let files = match input.get("files") {
-        Some(reference_spec::InputValue::Raw(raw)) => match serde_json::from_str::<Value>(raw) {
-            Ok(value) => parse_issue_files_value(&value, "files", &mut errors),
-            Err(error) => {
-                errors.push(format!(
-                    "files: invalid JSON at line {}, column {}: {}",
-                    error.line(),
-                    error.column(),
-                    error
-                ));
-                None
-            }
-        },
-        _ => None,
-    };
-
-    errors.finish(
-        "issue update",
-        "provide a JSON object or CLI fields; run 'dow issue schema' for the accepted issue field names and types",
-    )?;
-
-    Ok(IssueUpdateInput {
-        title: text_option(&input, "title"),
-        severity: text_option(&input, "severity"),
-        location: text_option(&input, "location"),
-        desc: text_option(&input, "desc"),
-        reproduce: text_option(&input, "reproduce"),
-        fix: text_option(&input, "fix"),
-        files,
-    })
-}
-
-fn text_option(input: &reference_spec::InputMap, field: &str) -> Option<String> {
-    match input.get(field) {
-        Some(reference_spec::InputValue::Text(value)) => Some(value.clone()),
-        _ => None,
-    }
-}
-
-fn replace_issue_entry_in_content(
-    content: &str,
-    target_id: &str,
-    title: &str,
-    issue_type: &str,
-    severity: &str,
-    location: &str,
-    desc: &str,
-    reproduce: &str,
-    fix: &str,
-    files_modify: &[String],
-    files_create: &[String],
-) -> String {
-    let lines: Vec<&str> = content.lines().collect();
-    let mut result = Vec::new();
-    let mut i = 0;
-
-    while i < lines.len() {
-        let line = lines[i];
-        if (line.starts_with("- [ ]") || line.starts_with("- [x]")) && line.contains(target_id) {
-            // Preserve checkbox state
-            let checkbox = if line.starts_with("- [x]") {
-                "- [x]"
-            } else {
-                "- [ ]"
-            };
-            result.push(format!("{} {}：{}", checkbox, target_id, title));
-            result.push(format!("  - type: {}", issue_type));
-            result.push(format!("  - severity: {}", severity));
-            result.push(format!("  - location：{}", location));
-            result.push(format_multiline_field(desc, "  - description："));
-            result.push(format_multiline_field(reproduce, "  - reproduce："));
-            result.push(format_multiline_field(fix, "  - fix："));
-            if !files_modify.is_empty() || !files_create.is_empty() {
-                let modify_str = if files_modify.is_empty() {
-                    "[]".to_string()
-                } else {
-                    format!("[{}]", files_modify.join(", "))
-                };
-                let create_str = if files_create.is_empty() {
-                    "[]".to_string()
-                } else {
-                    format!("[{}]", files_create.join(", "))
-                };
-                result.push(format!("  - files_modify: {}", modify_str));
-                result.push(format!("  - files_create: {}", create_str));
-            }
-            // Skip all old content until next issue entry or EOF
-            i += 1;
-            while i < lines.len() {
-                if lines[i].starts_with("- [ ]") || lines[i].starts_with("- [x]") {
-                    break;
-                }
-                i += 1;
-            }
-            continue;
-        }
-        result.push(line.to_string());
-        i += 1;
-    }
-
-    let mut out = result.join("\n");
-    if content.ends_with('\n') && !out.ends_with('\n') {
-        out.push('\n');
-    }
-    out
+    crate::core::issue::parse_issue_update_input(&input, errors)
 }
 
 // ─── Remove ─────────────────────────────────────────────────────────────────
 
-#[derive(Serialize)]
-struct IssueRemoveImpact {
-    id: String,
-    title: String,
-    renumber: Vec<IssueRenumberEntry>,
-    confirm_token: String,
-    command: String,
-}
-
-#[derive(Serialize)]
-struct IssueRenumberEntry {
-    from: String,
-    to: String,
-}
-
 fn remove(args: IssueRemoveArgs, human: bool) -> Result<i32, DowError> {
-    let doc_root_path = doc_root::resolve(crate::core::DOC_DIR);
-    let issue_dir = doc_root_path.join("issue");
-
-    let (file_path, line_content, parsed) = find_issue_by_id(&issue_dir, &args.id)?;
-
-    if line_content.starts_with("- [x]") {
-        return Err(DowError::new(
-            format!(
-                "cannot remove closed issue {} (only open issues can be removed)",
-                args.id
-            ),
-            1,
-        ));
-    }
-
-    let target_num = item_id::parse(&parsed.id).map(|id| id.num()).unwrap_or(0);
-
-    // Collect higher issue IDs for renumbering
-    let mut higher_nums: Vec<u32> = Vec::new();
-    if issue_dir.is_dir() {
-        if let Ok(entries) = fs::read_dir(&issue_dir) {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().to_string();
-                if !name.ends_with(".md") {
-                    continue;
-                }
-                if !(name.starts_with("issue_") || name.starts_with("closed_issue_")) {
-                    continue;
-                }
-                if let Ok(content) = fs::read_to_string(entry.path()) {
-                    for line in content.lines() {
-                        if let Some(parsed) = item_id::extract_from_line(line) {
-                            if parsed.kind == item_id::ItemKind::Issue && parsed.num() > target_num
-                            {
-                                higher_nums.push(parsed.num());
-                            }
-                        }
-                    }
+    if let Some(impact) = crate::core::issue::remove_issue(&args.id, args.confirm.as_deref())? {
+        if human {
+            println!("[dev-flow] Remove impact for {}", impact.id);
+            println!("  title: {}", impact.title);
+            if !impact.renumber.is_empty() {
+                println!("  renumber:");
+                for entry in &impact.renumber {
+                    println!("    {} → {}", entry.from, entry.to);
                 }
             }
+            println!("  confirm: {}", impact.command);
+        } else {
+            output::print_json(&impact);
         }
     }
-
-    higher_nums.sort();
-    higher_nums.dedup();
-
-    let renumber: Vec<IssueRenumberEntry> = higher_nums
-        .iter()
-        .map(|&n| IssueRenumberEntry {
-            from: format!("ISSUE-I{:03}", n),
-            to: format!("ISSUE-I{:03}", n - 1),
-        })
-        .collect();
-
-    match args.confirm {
-        None => {
-            let token = generate_irm_token(&args.id);
-            let impact = IssueRemoveImpact {
-                id: parsed.id.clone(),
-                title: parsed.title.clone(),
-                renumber,
-                confirm_token: token.clone(),
-                command: format!("dow issue remove {} --confirm {}", args.id, token),
-            };
-            if human {
-                println!("[dev-flow] Remove impact for {}", parsed.id);
-                println!("  title: {}", impact.title);
-                if !impact.renumber.is_empty() {
-                    println!("  renumber:");
-                    for r in &impact.renumber {
-                        println!("    {} → {}", r.from, r.to);
-                    }
-                }
-                println!("  confirm: {}", impact.command);
-            } else {
-                output::print_json(&impact);
-            }
-            Ok(0)
-        }
-        Some(ref token) => {
-            if !token.starts_with("IRM-") || token.len() != 10 {
-                return Err(DowError::new(
-                    "invalid confirmation token format (expected IRM-xxxxxx)",
-                    2,
-                ));
-            }
-            let expected = generate_irm_token(&args.id);
-            if token != &expected {
-                return Err(DowError::new("confirmation token mismatch", 1));
-            }
-
-            // 1. Remove the issue entry from its file
-            let content = fs::read_to_string(&file_path)
-                .map_err(|e| DowError::new(format!("cannot read file: {}", e), 1))?;
-            let new_content = remove_issue_entry(&content, &parsed.id);
-
-            // Check if file is now empty of items
-            let remaining = new_content.lines().filter(|l| l.starts_with("- [")).count();
-            if remaining == 0 {
-                fs::remove_file(&file_path)
-                    .map_err(|e| DowError::new(format!("cannot delete file: {}", e), 1))?;
-            } else {
-                // Update nums in frontmatter
-                let new_content = update_issue_frontmatter_nums(&new_content, remaining);
-                fs::write(&file_path, &new_content)
-                    .map_err(|e| DowError::new(format!("cannot write file: {}", e), 1))?;
-            }
-
-            // 2. Renumber higher issues across all files (two-phase to avoid cascade)
-            if !higher_nums.is_empty() {
-                if let Ok(entries) = fs::read_dir(&issue_dir) {
-                    for entry in entries.flatten() {
-                        let name = entry.file_name().to_string_lossy().to_string();
-                        if !name.ends_with(".md") {
-                            continue;
-                        }
-                        if !(name.starts_with("issue_") || name.starts_with("closed_issue_")) {
-                            continue;
-                        }
-                        if let Ok(mut content) = fs::read_to_string(entry.path()) {
-                            let mut changed = false;
-                            // Phase 1: old → placeholder
-                            for &n in higher_nums.iter().rev() {
-                                let old_id = format!("ISSUE-I{:03}", n);
-                                let placeholder = format!("ISSUE-I__{}__", n);
-                                if content.contains(&old_id) {
-                                    content = content.replace(&old_id, &placeholder);
-                                    changed = true;
-                                }
-                            }
-                            // Phase 2: placeholder → final
-                            for &n in &higher_nums {
-                                let placeholder = format!("ISSUE-I__{}__", n);
-                                let new_id = format!("ISSUE-I{:03}", n - 1);
-                                content = content.replace(&placeholder, &new_id);
-                            }
-                            if changed {
-                                fs::write(entry.path(), &content).map_err(|e| {
-                                    DowError::new(format!("cannot write file: {}", e), 1)
-                                })?;
-                            }
-                        }
-                    }
-                }
-            }
-
-            Ok(0)
-        }
-    }
-}
-
-fn remove_issue_entry(content: &str, target_id: &str) -> String {
-    let lines: Vec<&str> = content.lines().collect();
-    let mut result = Vec::new();
-    let mut i = 0;
-
-    while i < lines.len() {
-        let line = lines[i];
-        if (line.starts_with("- [ ]") || line.starts_with("- [x]")) && line.contains(target_id) {
-            // Skip entry + sub-fields
-            i += 1;
-            while i < lines.len() {
-                let sub = lines[i].trim();
-                if sub.starts_with("- [ ]") || sub.starts_with("- [x]") || sub.is_empty() {
-                    break;
-                }
-                i += 1;
-            }
-            // Skip trailing blank line
-            if i < lines.len() && lines[i].trim().is_empty() {
-                i += 1;
-            }
-            continue;
-        }
-        result.push(line.to_string());
-        i += 1;
-    }
-
-    let mut out = result.join("\n");
-    if content.ends_with('\n') && !out.ends_with('\n') {
-        out.push('\n');
-    }
-    out
-}
-
-fn generate_irm_token(id: &str) -> String {
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
-
-    let mut hasher = DefaultHasher::new();
-    id.hash(&mut hasher);
-    "irm-salt".hash(&mut hasher);
-    let hash = hasher.finish();
-    format!("IRM-{:06x}", hash & 0xFFFFFF)
+    Ok(0)
 }
 
 // ─── List ────────────────────────────────────────────────────────────────────
@@ -782,161 +395,24 @@ fn close_multi(ids: &[String]) -> Result<i32, DowError> {
         return Err(DowError::new("dow issue close requires at least one ID", 2));
     }
     for id in ids {
-        close(id)?;
+        crate::core::issue::close_issue(id, None)?;
     }
 
-    // Auto-revoke claims for closed issues
-    let doc_root_path = doc_root::resolve(crate::core::DOC_DIR);
-    for id in ids {
-        let normalized = item_id::normalize_short(id);
-        let _ = claim::revoke_claims(&doc_root_path, Some(&normalized));
-    }
-
-    Ok(0)
-}
-
-fn close(id: &str) -> Result<i32, DowError> {
-    let doc_root_path = doc_root::resolve(crate::core::DOC_DIR);
-    let issue_dir = doc_root_path.join("issue");
-
-    let (file_path, line_content, parsed) = find_issue_by_id(&issue_dir, id)?;
-
-    // Must be open (not already closed)
-    if line_content.starts_with("- [x]") {
-        return Err(DowError::new(format!("Issue {} is already closed", id), 1));
-    }
-
-    // fix field must be filled before closing
-    if parsed.fix.trim().is_empty() {
-        return Err(DowError::new(
-            format!("cannot close {}: fix is empty. Resolve the issue first, then run 'dow issue update {} --fix \"...\"' to record the resolution, and run 'dow issue close {}' again.", id, id, id),
-            2,
-        ));
-    }
-
-    // Read file, change "- [ ] ISSUE-I###" to "- [x] ISSUE-I###" for matching ID
-    let content = fs::read_to_string(&file_path)
-        .map_err(|e| DowError::new(format!("Failed to read issue file: {}", e), 1))?;
-
-    let id_prefix = format!("{}：", parsed.id);
-    let id_prefix_alt = format!("{}: ", parsed.id);
-    let new_content = content
-        .lines()
-        .map(|line| {
-            if line.starts_with("- [ ]")
-                && (line.contains(&id_prefix) || line.contains(&id_prefix_alt))
-            {
-                line.replacen("- [ ]", "- [x]", 1)
-            } else {
-                line.to_string()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    // Write back
-    let final_content = if content.ends_with('\n') && !new_content.ends_with('\n') {
-        format!("{}\n", new_content)
-    } else {
-        new_content
-    };
-    fs::write(&file_path, &final_content)
-        .map_err(|e| DowError::new(format!("Failed to write issue file: {}", e), 1))?;
-
-    // Silent on success
     Ok(0)
 }
 
 fn reopen(args: IssueReopenArgs, human: bool) -> Result<i32, DowError> {
-    let doc_root_path = doc_root::resolve(crate::core::DOC_DIR);
-    let issue_dir = doc_root_path.join("issue");
-
-    let (file_path, line_content, parsed) = find_issue_by_id(&issue_dir, &args.id)?;
-
-    // Must be closed
-    let is_checked = line_content.starts_with("- [x]");
-    if !is_checked {
-        return Err(DowError::new(
-            format!("Issue {} is not closed, cannot reopen", args.id),
-            1,
-        ));
-    }
-
-    match args.confirm {
-        None => {
-            // Preview mode: output impact + generate token
-            let token = generate_iro_token(&args.id);
-            let result = IssueReopenPreview {
-                id: parsed.id.clone(),
-                impact: format!(
-                    "Reopening {} will change its status from closed to open",
-                    parsed.id
-                ),
-                confirm_token: token.clone(),
-                command: format!("dow issue reopen {} --confirm {}", args.id, token),
-            };
-
-            if human {
-                println!("[dev-flow] Reopen preview: {}", result.id);
-                println!("━━━━━━━━━━━━━━━━━━━━━━");
-                println!("  Impact: {}", result.impact);
-                println!("  Confirm with: {}", result.command);
-            } else {
-                output::print_json(&result);
-            }
-
-            Ok(0)
-        }
-        Some(ref token) => {
-            // Verify token format
-            if !token.starts_with("IRO-") || token.len() != 10 {
-                return Err(DowError::new(
-                    format!("Invalid confirmation token: {}", token),
-                    2,
-                ));
-            }
-
-            // Verify token matches expected
-            let expected_token = generate_iro_token(&args.id);
-            if *token != expected_token {
-                return Err(DowError::new(
-                    format!("Token mismatch: expected {}, got {}", expected_token, token),
-                    1,
-                ));
-            }
-
-            // Change "- [x]" to "- [ ]" for matching ID
-            let content = fs::read_to_string(&file_path)
-                .map_err(|e| DowError::new(format!("Failed to read issue file: {}", e), 1))?;
-
-            let id_prefix = format!("{}：", parsed.id);
-            let id_prefix_alt = format!("{}: ", parsed.id);
-            let new_content = content
-                .lines()
-                .map(|line| {
-                    if line.starts_with("- [x]")
-                        && (line.contains(&id_prefix) || line.contains(&id_prefix_alt))
-                    {
-                        line.replacen("- [x]", "- [ ]", 1)
-                    } else {
-                        line.to_string()
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-
-            let final_content = if content.ends_with('\n') && !new_content.ends_with('\n') {
-                format!("{}\n", new_content)
-            } else {
-                new_content
-            };
-            fs::write(&file_path, &final_content)
-                .map_err(|e| DowError::new(format!("Failed to write issue file: {}", e), 1))?;
-
-            // Silent on success
-            Ok(0)
+    if let Some(result) = crate::core::issue::reopen_issue(&args.id, args.confirm.as_deref())? {
+        if human {
+            println!("[dev-flow] Reopen preview: {}", result.id);
+            println!("━━━━━━━━━━━━━━━━━━━━━━");
+            println!("  Impact: {}", result.impact);
+            println!("  Confirm with: {}", result.command);
+        } else {
+            output::print_json(&result);
         }
     }
+    Ok(0)
 }
 
 fn schema(_human: bool) -> Result<i32, DowError> {
@@ -945,55 +421,6 @@ fn schema(_human: bool) -> Result<i32, DowError> {
 }
 
 // ==================== Helpers ====================
-
-/// Find issue by ID across all issue files. Returns (file_path, matching_line, parsed_fields).
-fn find_issue_by_id(
-    issue_dir: &PathBuf,
-    id: &str,
-) -> Result<(PathBuf, String, ParsedIssueItem), DowError> {
-    if !issue_dir.is_dir() {
-        return Err(DowError::new("Issue directory does not exist", 1));
-    }
-
-    let entries = fs::read_dir(issue_dir)
-        .map_err(|e| DowError::new(format!("Failed to read issue directory: {}", e), 1))?;
-
-    let normalized_id = item_id::normalize_full(id);
-
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        if !name.ends_with(".md") {
-            continue;
-        }
-        if !(name.starts_with("issue_") || name.starts_with("closed_issue_")) {
-            continue;
-        }
-
-        let content = match fs::read_to_string(entry.path()) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
-
-        if let Some((line, parsed)) = parse_issue_detail(&content, &normalized_id) {
-            return Ok((entry.path(), line, parsed));
-        }
-    }
-
-    Err(DowError::new(format!("Issue {} not found", id), 1))
-}
-
-/// Generate deterministic IRO token from issue ID
-fn generate_iro_token(id: &str) -> String {
-    use std::collections::hash_map::DefaultHasher;
-    use std::hash::{Hash, Hasher};
-
-    let mut hasher = DefaultHasher::new();
-    id.hash(&mut hasher);
-    // Mix with a salt for uniqueness
-    "iro-salt".hash(&mut hasher);
-    let hash = hasher.finish();
-    format!("IRO-{:06x}", hash & 0xFFFFFF)
-}
 
 /// Parse every issue entry (`- [ ]` / `- [x]`) in a file into list items.
 fn parse_issue_items(content: &str) -> Vec<IssueListItem> {

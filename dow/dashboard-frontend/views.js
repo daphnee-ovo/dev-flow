@@ -502,7 +502,8 @@ function renderIssues(data) {
         <div class="detail-actions">
           ${i.status === 'closed'
             ? `<button class="action-btn action-reopen" data-id="${i.id}" data-kind="issue" data-action="reopen">Reopen</button>`
-            : `<button class="action-btn action-close" data-id="${i.id}" data-kind="issue" data-action="close">Close</button>`
+            : `<button class="action-btn action-close" data-id="${i.id}" data-kind="issue" data-action="close">Close</button>
+               <button class="action-btn action-reopen" data-id="${i.id}" data-kind="issue" data-action="remove">Remove</button>`
           }
         </div>
       </div>
@@ -634,8 +635,8 @@ function bindActionButtons(container) {
       e.stopPropagation();
       const { id, kind, action } = btn.dataset;
 
-      if (kind === 'task' && (action === 'reopen' || action === 'remove')) {
-        const url = `/api/v1/tasks/${encodeURIComponent(id)}`;
+      if ((kind === 'task' || kind === 'issue') && (action === 'reopen' || action === 'remove')) {
+        const url = `/api/v1/${kind}s/${encodeURIComponent(id)}`;
         try {
           const resp = await fetch(`${url}/${action === 'reopen' ? 'reopen-preview' : 'remove-preview'}`);
           const impact = await resp.json();
@@ -644,16 +645,16 @@ function bindActionButtons(container) {
             return;
           }
           const message = action === 'reopen'
-            ? `Reopen ${impact.id}: ${impact.title}?\nFile: ${impact.file}`
-            : `Remove ${impact.id}: ${impact.title}?\nRenumber: ${impact.renumber.map(r => `${r.from} → ${r.to}`).join(', ') || 'none'}\nDependency updates: ${impact.depends_on_updates.join(', ') || 'none'}`;
+            ? (kind === 'task' ? `Reopen ${impact.id}: ${impact.title}?\nFile: ${impact.file}` : impact.impact)
+            : `Remove ${impact.id}: ${impact.title}?\nRenumber: ${impact.renumber.map(r => `${r.from} → ${r.to}`).join(', ') || 'none'}${kind === 'task' ? `\nDependency updates: ${impact.depends_on_updates.join(', ') || 'none'}` : ''}`;
           showConfirmModal({
-            title: action === 'reopen' ? 'Reopen task' : 'Remove task',
+            title: action === 'reopen' ? `Reopen ${kind}` : `Remove ${kind}`,
             message,
             confirmLabel: action === 'reopen' ? 'Reopen' : 'Remove',
             danger: true,
             onConfirm: async () => {
               if (action === 'reopen') {
-                await performAction(url, { method: 'PATCH', body: { status: 'pending', confirm: impact.confirm_token }, successMsg: `${id} reopened` });
+                await performAction(url, { method: 'PATCH', body: { status: kind === 'task' ? 'pending' : 'open', confirm: impact.confirm_token }, successMsg: `${id} reopened` });
               } else {
                 await performAction(`${url}?confirm=${encodeURIComponent(impact.confirm_token)}`, { method: 'DELETE', successMsg: `${id} removed` });
               }
@@ -739,6 +740,22 @@ function bindActionButtons(container) {
 }
 
 function showIssueCloseModal(id, issue) {
+  if (issue && typeof issue.fix === 'string' && issue.fix.trim()) {
+    showConfirmModal({
+      title: 'Close issue',
+      message: `Close ${id}?`,
+      confirmLabel: 'Close',
+      danger: false,
+      onConfirm: async () => {
+        await performAction(`/api/v1/issues/${encodeURIComponent(id)}`, {
+          successMsg: `${id} closed`,
+          body: { status: 'closed' },
+          method: 'PATCH',
+        });
+      },
+    });
+    return;
+  }
   const existing = document.querySelector('.confirm-modal-backdrop');
   if (existing) existing.remove();
 

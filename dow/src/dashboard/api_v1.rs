@@ -1,6 +1,6 @@
 use std::convert::Infallible;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -50,6 +50,14 @@ pub fn build_v1_router() -> Router<AppState> {
         .route("/issues/{id}", get(handle_get_issue))
         .route("/issues/{id}", patch(handle_patch_issue))
         .route("/issues/{id}", delete(handle_delete_issue))
+        .route(
+            "/issues/{id}/remove-preview",
+            get(handle_issue_remove_preview),
+        )
+        .route(
+            "/issues/{id}/reopen-preview",
+            get(handle_issue_reopen_preview),
+        )
         // Docs
         .route("/docs", get(handle_list_docs))
         .route("/docs/{name}", get(handle_get_doc))
@@ -190,9 +198,19 @@ async fn handle_discovery() -> Json<DiscoveryResponse> {
                 description: "Update issue",
             },
             EndpointInfo {
+                method: "GET",
+                path: "/api/v1/issues/:id/reopen-preview",
+                description: "Preview issue reopening",
+            },
+            EndpointInfo {
+                method: "GET",
+                path: "/api/v1/issues/:id/remove-preview",
+                description: "Preview issue removal",
+            },
+            EndpointInfo {
                 method: "DELETE",
                 path: "/api/v1/issues/:id",
-                description: "Delete issue",
+                description: "Delete issue with a confirmation token",
             },
             EndpointInfo {
                 method: "GET",
@@ -652,7 +670,7 @@ fn patch_task(
 
 async fn handle_delete_task(
     AxumPath(id): AxumPath<String>,
-    Query(query): Query<TaskConfirmation>,
+    Query(query): Query<ConfirmationQuery>,
 ) -> Result<StatusCode, ApiError> {
     tokio::task::spawn_blocking(move || delete_task(&id, query.confirm.as_deref()))
         .await
@@ -660,7 +678,7 @@ async fn handle_delete_task(
 }
 
 #[derive(Deserialize)]
-struct TaskConfirmation {
+struct ConfirmationQuery {
     confirm: Option<String>,
 }
 
@@ -748,31 +766,6 @@ struct IssueListQuery {
     severity: Option<String>,
     #[serde(rename = "type")]
     issue_type: Option<String>,
-}
-
-#[derive(Deserialize, Default)]
-struct IssueFilesInput {
-    #[serde(default)]
-    create: Vec<String>,
-    #[serde(default)]
-    modify: Vec<String>,
-}
-
-#[derive(Deserialize)]
-struct IssuePatchBody {
-    status: Option<String>,
-    severity: Option<String>,
-    #[allow(dead_code)]
-    title: Option<String>,
-    #[allow(dead_code)]
-    location: Option<String>,
-    #[allow(dead_code)]
-    description: Option<String>,
-    #[allow(dead_code)]
-    reproduce: Option<String>,
-    fix: Option<String>,
-    #[allow(dead_code)]
-    files: Option<IssueFilesInput>,
 }
 
 async fn handle_list_issues(
@@ -973,7 +966,7 @@ fn get_issue(doc_root: &Path, id: &str) -> Result<IssueItemResponse, ApiError> {
 async fn handle_patch_issue(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<String>,
-    Json(body): Json<IssuePatchBody>,
+    Json(body): Json<serde_json::Value>,
 ) -> Result<Json<IssueItemResponse>, ApiError> {
     let doc_root = state.doc_root.clone();
     tokio::task::spawn_blocking(move || patch_issue(&doc_root, &id, body))
@@ -985,95 +978,113 @@ async fn handle_patch_issue(
 fn patch_issue(
     doc_root: &Path,
     id: &str,
-    body: IssuePatchBody,
+    mut body: serde_json::Value,
 ) -> Result<IssueItemResponse, ApiError> {
     let normalized = item_id::normalize_full(id);
-
-    if let Some(ref status) = body.status {
+    let object = body
+        .as_object_mut()
+        .ok_or_else(|| ApiError::Validation("Expected an issue object".to_string()))?;
+    if let Some(status) = object.get("status") {
         match status.as_str() {
-            "closed" => {
-                super::server::issue_close(doc_root, &normalized, body.fix.as_deref())
-                    .map_err(ApiError::Validation)?;
+            Some("closed") if object.keys().all(|key| key == "status" || key == "fix") => {
+                let fix =
+                    match object.get("fix") {
+                        Some(value) => Some(value.as_str().ok_or_else(|| {
+                            ApiError::Validation("Fix must be a string".to_string())
+                        })?),
+                        None => None,
+                    };
+                issue::close_issue(&normalized, fix).map_err(issue_api_error)?;
             }
-            "open" => {
-                super::server::issue_reopen(doc_root, &normalized).map_err(ApiError::Validation)?;
+            Some("open") if object.keys().all(|key| key == "status" || key == "confirm") => {
+                let token = object
+                    .get("confirm")
+                    .and_then(serde_json::Value::as_str)
+                    .ok_or_else(|| {
+                        ApiError::Validation(
+                            "Preview reopening and provide its confirmation token".to_string(),
+                        )
+                    })?;
+                issue::reopen_issue(&normalized, Some(token)).map_err(issue_api_error)?;
             }
             other => {
                 return Err(ApiError::Validation(format!(
-                    "Invalid status '{}'. Use 'closed' or 'open'",
+                    "Invalid issue status request: {:?}. Use 'closed' or 'open'",
                     other
                 )));
             }
         }
-    } else if let Some(ref fix) = body.fix {
-        // Update fix field without closing
-        update_issue_field(doc_root, &normalized, "fix", fix)?;
-    }
-
-    if let Some(ref severity) = body.severity {
-        super::server::issue_update_field(doc_root, &normalized, "severity", severity)
-            .map_err(ApiError::Validation)?;
+    } else {
+        if let Some(description) = object.remove("description") {
+            if object.contains_key("desc") {
+                return Err(ApiError::Validation(
+                    "Use only one of 'desc' and 'description'".to_string(),
+                ));
+            }
+            object.insert("desc".to_string(), description);
+        }
+        issue::update_issue_from_json(&normalized, object).map_err(issue_api_error)?;
     }
 
     get_issue(doc_root, &normalized)
 }
 
 async fn handle_delete_issue(
-    State(state): State<AppState>,
     AxumPath(id): AxumPath<String>,
+    Query(query): Query<ConfirmationQuery>,
 ) -> Result<StatusCode, ApiError> {
-    let doc_root = state.doc_root.clone();
-    tokio::task::spawn_blocking(move || delete_issue(&doc_root, &id))
+    tokio::task::spawn_blocking(move || delete_issue(&id, query.confirm.as_deref()))
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?
 }
 
-fn delete_issue(doc_root: &Path, id: &str) -> Result<StatusCode, ApiError> {
+fn issue_api_error(error: crate::error::DowError) -> ApiError {
+    if error.message.contains("not found") {
+        ApiError::NotFound(error.to_string())
+    } else if error.exit_code == 2
+        || error.message.contains("token")
+        || error.message.contains("cannot update closed")
+        || error.message.contains("cannot remove closed")
+        || error.message.contains("already closed")
+        || error.message.contains("not closed")
+    {
+        ApiError::Validation(error.to_string())
+    } else {
+        ApiError::Internal(error.to_string())
+    }
+}
+
+async fn handle_issue_remove_preview(
+    AxumPath(id): AxumPath<String>,
+) -> Result<Json<issue::IssueRemoveImpact>, ApiError> {
+    let id = item_id::normalize_full(&id);
+    tokio::task::spawn_blocking(move || issue::remove_issue(&id, None))
+        .await
+        .map_err(|error| ApiError::Internal(error.to_string()))?
+        .map_err(issue_api_error)?
+        .map(Json)
+        .ok_or_else(|| ApiError::Internal("Issue removal preview unavailable".to_string()))
+}
+
+async fn handle_issue_reopen_preview(
+    AxumPath(id): AxumPath<String>,
+) -> Result<Json<issue::IssueReopenPreview>, ApiError> {
+    let id = item_id::normalize_full(&id);
+    tokio::task::spawn_blocking(move || issue::reopen_issue(&id, None))
+        .await
+        .map_err(|error| ApiError::Internal(error.to_string()))?
+        .map_err(issue_api_error)?
+        .map(Json)
+        .ok_or_else(|| ApiError::Internal("Issue reopen preview unavailable".to_string()))
+}
+
+fn delete_issue(id: &str, confirm: Option<&str>) -> Result<StatusCode, ApiError> {
     let normalized = item_id::normalize_full(id);
-    let issue_dir = doc_root.join("issue");
-    if !issue_dir.is_dir() {
-        return Err(ApiError::NotFound(format!("Issue {} not found", id)));
-    }
-
-    let entries = fs::read_dir(&issue_dir).map_err(|e| ApiError::Internal(e.to_string()))?;
-
-    let all_files: Vec<PathBuf> = entries
-        .flatten()
-        .filter(|e| {
-            let name = e.file_name().to_string_lossy().to_string();
-            name.ends_with(".md") && (name.starts_with("issue_") || name.starts_with("closed_"))
-        })
-        .map(|e| e.path())
-        .collect();
-
-    for path in &all_files {
-        if let Ok(content) = fs::read_to_string(path) {
-            if !content.contains(&normalized) {
-                continue;
-            }
-
-            let new_content = remove_entry_from_content(&content, &normalized);
-            if new_content == content {
-                continue;
-            }
-
-            let has_items = new_content.lines().any(|l| {
-                let t = l.trim();
-                t.starts_with("- [ ]") || t.starts_with("- [x]")
-            });
-
-            if !has_items {
-                let _ = fs::remove_file(path);
-            } else {
-                let updated = update_frontmatter_nums(&new_content);
-                fs::write(path, updated).map_err(|e| ApiError::Internal(e.to_string()))?;
-            }
-
-            return Ok(StatusCode::NO_CONTENT);
-        }
-    }
-
-    Err(ApiError::NotFound(format!("Issue {} not found", id)))
+    let token = confirm.ok_or_else(|| {
+        ApiError::Validation("Preview removal and provide its confirmation token".to_string())
+    })?;
+    issue::remove_issue(&normalized, Some(token)).map_err(issue_api_error)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // ─── Docs ────────────────────────────────────────────────────────────────────
@@ -1422,104 +1433,4 @@ fn get_all_issue_details(doc_root: &Path) -> Vec<IssueDetail> {
         }
     }
     issues
-}
-
-/// Remove a checklist entry (and its sub-fields) from markdown content
-fn remove_entry_from_content(content: &str, id: &str) -> String {
-    let lines: Vec<&str> = content.lines().collect();
-    let mut result = Vec::new();
-    let mut skip = false;
-
-    for line in &lines {
-        let trimmed = line.trim();
-        if (trimmed.starts_with("- [ ]") || trimmed.starts_with("- [x]"))
-            && (line.contains(&format!("{}:", id)) || line.contains(&format!("{}：", id)))
-        {
-            skip = true;
-            continue;
-        }
-        if skip {
-            if trimmed.starts_with("- [ ]") || trimmed.starts_with("- [x]") {
-                skip = false;
-                result.push(line.to_string());
-            }
-            continue;
-        }
-        result.push(line.to_string());
-    }
-
-    let new_content = result.join("\n");
-    if content.ends_with('\n') && !new_content.ends_with('\n') {
-        format!("{}\n", new_content)
-    } else {
-        new_content
-    }
-}
-
-/// Update the `nums:` field in frontmatter to match actual item count
-fn update_frontmatter_nums(content: &str) -> String {
-    let item_count = content
-        .lines()
-        .filter(|l| {
-            let t = l.trim();
-            t.starts_with("- [ ]") || t.starts_with("- [x]")
-        })
-        .count();
-
-    if let Some(nums_line_start) = content.find("nums:") {
-        let line_end = content[nums_line_start..]
-            .find('\n')
-            .map(|p| nums_line_start + p)
-            .unwrap_or(content.len());
-        format!(
-            "{}nums: {}{}",
-            &content[..nums_line_start],
-            item_count,
-            &content[line_end..]
-        )
-    } else {
-        content.to_string()
-    }
-}
-
-/// Update a single field in an issue entry
-fn update_issue_field(doc_root: &Path, id: &str, field: &str, value: &str) -> Result<(), ApiError> {
-    let issue_dir = doc_root.join("issue");
-    if !issue_dir.is_dir() {
-        return Err(ApiError::NotFound(format!("Issue {} not found", id)));
-    }
-
-    let entries = fs::read_dir(&issue_dir).map_err(|e| ApiError::Internal(e.to_string()))?;
-
-    let all_files: Vec<PathBuf> = entries
-        .flatten()
-        .filter(|e| {
-            let name = e.file_name().to_string_lossy().to_string();
-            name.ends_with(".md") && (name.starts_with("issue_") || name.starts_with("closed_"))
-        })
-        .map(|e| e.path())
-        .collect();
-
-    for path in &all_files {
-        if let Ok(content) = fs::read_to_string(path) {
-            if !content.contains(id) {
-                continue;
-            }
-
-            let new_content = super::server::replace_field_in_entry(&content, id, field, value);
-            if new_content != content {
-                fs::write(path, new_content).map_err(|e| ApiError::Internal(e.to_string()))?;
-                return Ok(());
-            }
-
-            // Field not found, try inserting
-            let new_content = super::server::insert_field_in_entry(&content, id, field, value);
-            if new_content != content {
-                fs::write(path, new_content).map_err(|e| ApiError::Internal(e.to_string()))?;
-                return Ok(());
-            }
-        }
-    }
-
-    Err(ApiError::NotFound(format!("Issue {} not found", id)))
 }
