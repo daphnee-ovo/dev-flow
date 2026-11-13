@@ -123,7 +123,8 @@ TASK_JSON=$(cat <<'EOF'
   "type": "feat",
   "priority": "P1",
   "refs": "",
-  "files": {"create": ["test.txt"], "modify": [], "test": []},
+  "files": {"create": ["test.txt"], "modify": []},
+  "test": [],
   "depends_on": [],
   "parallel": false,
   "complexity": "S",
@@ -170,7 +171,7 @@ ISSUE_JSON=$(cat <<'EOF'
   "location": "test.txt:1",
   "desc": "Test issue description",
   "reproduce": "run test",
-  "source": "test",
+  "type": "test",
   "files": {"modify": ["test.txt"]}
 }
 EOF
