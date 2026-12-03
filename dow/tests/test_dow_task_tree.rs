@@ -19,16 +19,14 @@ fn setup_env(dir: &Path) -> PathBuf {
 /// pending or `"x"` for done.
 fn task_entry(status: &str, id: &str, title: &str, depends_on: &[&str]) -> String {
     format!(
-        "- [{status}] {id}: {title}\n  - type: feat\n  - priority: P1\n  - refs: test\n  - files:\n      create: []\n      modify: [\"src/x.rs\"]\n  - test:\n  - depends_on: [{}]\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - done\n",
+        "- [{status}] {id}: {title}\n  - type: feat\n  - priority: P1\n  - refs: [\"test\"]\n  - files:\n      create: []\n      modify: [\"src/x.rs\"]\n  - test:\n  - depends_on: [{}]\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - done\n",
         depends_on.join(", ")
     )
 }
 
 fn write_batch(task_dir: &Path, body: &str) {
     let nums = body.lines().filter(|line| line.starts_with("- [")).count();
-    let content = format!(
-        "---\ntitle: TASK - tree fixture\nnums: {nums}\n---\n\n{body}"
-    );
+    let content = format!("---\ntitle: TASK - tree fixture\nnums: {nums}\n---\n\n{body}");
     fs::write(task_dir.join("task_2026-12-03_1.md"), content).unwrap();
 }
 
@@ -159,11 +157,7 @@ fn tree_depth_one_shows_only_direct_prerequisites() {
     let output = run_tree(dir.path(), "TASK-T003", &["-d", "1"]);
     assert_stdout_lines(
         &output,
-        &[
-            "[ ] TASK-T003",
-            "├── [ ] TASK-T001",
-            "└── [ ] TASK-T002",
-        ],
+        &["[ ] TASK-T003", "├── [ ] TASK-T001", "└── [ ] TASK-T002"],
     );
 }
 
@@ -229,10 +223,7 @@ fn tree_missing_dependency_is_reported() {
     write_batch(&task_dir, &body);
 
     let output = run_tree(dir.path(), "TASK-T007", &[]);
-    assert_stdout_lines(
-        &output,
-        &["[ ] TASK-T007", "└── TASK-T999 (missing)"],
-    );
+    assert_stdout_lines(&output, &["[ ] TASK-T007", "└── TASK-T999 (missing)"]);
 }
 
 // Prevents a regression where a nonexistent root is treated as an empty tree

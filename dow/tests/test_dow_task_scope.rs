@@ -136,7 +136,7 @@ fn create_writes_top_level_test_block_without_files_test() {
             "--priority",
             "P1",
             "--refs",
-            "user-request",
+            r#"["user-request"]"#,
             "--files",
             r#"{"modify":["src/lib.rs"]}"#,
             "--test",
@@ -174,7 +174,7 @@ fn stdin_create_defaults_missing_test_to_empty() {
     let output = run_dow_stdin(
         dir.path(),
         &["task", "create"],
-        r#"[{"title":"no test field","type":"feat","priority":"P1","refs":"","files":{"modify":["src/lib.rs"]},"depends_on":[],"parallel":false,"complexity":"S","done_when":["done"]}]"#,
+        r#"[{"title":"no test field","type":"feat","priority":"P1","refs":["User requested the test task"],"files":{"modify":["src/lib.rs"]},"depends_on":[],"parallel":false,"complexity":"S","done_when":["done"]}]"#,
     );
     assert!(
         output.status.success(),
@@ -192,7 +192,7 @@ fn show_hides_test_by_default_and_shows_it_with_verbose() {
     let doc = setup_project(dir.path());
     write_task(
         &doc,
-        "- [ ] TASK-T001: scope\n  - type: feat\n  - priority: P1\n  - refs: user-request\n  - files:\n      create: []\n      modify: [src/lib.rs]\n  - test:\n      - tests/integration_test.rs\n      - bash tests/test_shell.sh\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - done\n",
+        "- [ ] TASK-T001: scope\n  - type: feat\n  - priority: P1\n  - refs: [\"user-request\"]\n  - files:\n      create: []\n      modify: [src/lib.rs]\n  - test:\n      - tests/integration_test.rs\n      - bash tests/test_shell.sh\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - done\n",
     );
 
     let plain = run_dow(dir.path(), &["show", "T001"]);
@@ -216,7 +216,7 @@ fn show_fields_test_selects_only_test() {
     let doc = setup_project(dir.path());
     write_task(
         &doc,
-        "- [ ] TASK-T001: scope\n  - type: feat\n  - priority: P1\n  - refs: user-request\n  - files:\n      create: []\n      modify: [src/lib.rs]\n  - test:\n      - tests/integration_test.rs\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - done\n",
+        "- [ ] TASK-T001: scope\n  - type: feat\n  - priority: P1\n  - refs: [\"user-request\"]\n  - files:\n      create: []\n      modify: [src/lib.rs]\n  - test:\n      - tests/integration_test.rs\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - done\n",
     );
 
     let output = run_dow(dir.path(), &["show", "T001", "--fields", "test"]);
@@ -235,7 +235,7 @@ fn update_replaces_and_incrementally_edits_test() {
     let doc = setup_project(dir.path());
     write_task(
         &doc,
-        "- [ ] TASK-T001: scope\n  - type: feat\n  - priority: P1\n  - refs: user-request\n  - files:\n      create: []\n      modify: [src/lib.rs]\n  - test:\n      - tests/integration_test.rs\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - done\n",
+        "- [ ] TASK-T001: scope\n  - type: feat\n  - priority: P1\n  - refs: [\"user-request\"]\n  - files:\n      create: []\n      modify: [src/lib.rs]\n  - test:\n      - tests/integration_test.rs\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - done\n",
     );
 
     let output = run_dow(
@@ -285,7 +285,7 @@ fn task_test_runs_declared_file_path_through_adapters() {
     let doc = setup_project(dir.path());
     write_task(
         &doc,
-        "- [ ] TASK-T001: file path\n  - type: test\n  - priority: P1\n  - refs: test\n  - files:\n      create: []\n      modify: [src/lib.rs]\n  - test:\n      - tests/integration_test.rs\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - adapter runs\n",
+        "- [ ] TASK-T001: file path\n  - type: test\n  - priority: P1\n  - refs: [\"test\"]\n  - files:\n      create: []\n      modify: [src/lib.rs]\n  - test:\n      - tests/integration_test.rs\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - adapter runs\n",
     );
 
     let output = run_dow(dir.path(), &["test", "TASK-T001"]);
@@ -311,7 +311,7 @@ fn task_test_runs_declared_command_directly() {
     .unwrap();
     write_task(
         &doc,
-        "- [ ] TASK-T001: command entry\n  - type: test\n  - priority: P1\n  - refs: test\n  - files:\n      create: []\n      modify: [capture.txt]\n  - test:\n      - grep -q \"written by test command\" capture.txt\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - command runs\n",
+        "- [ ] TASK-T001: command entry\n  - type: test\n  - priority: P1\n  - refs: [\"test\"]\n  - files:\n      create: []\n      modify: [capture.txt]\n  - test:\n      - grep -q \"written by test command\" capture.txt\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - command runs\n",
     );
 
     let output = run_dow(dir.path(), &["test", "TASK-T001"]);
@@ -331,7 +331,7 @@ fn failing_command_creates_no_issue_but_fails_the_run() {
     let doc = setup_project(dir.path());
     write_task(
         &doc,
-        "- [ ] TASK-T001: failing command\n  - type: test\n  - priority: P1\n  - refs: test\n  - files:\n      create: []\n      modify: [src/lib.rs]\n  - test:\n      - exit 3\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - failure is reported\n",
+        "- [ ] TASK-T001: failing command\n  - type: test\n  - priority: P1\n  - refs: [\"test\"]\n  - files:\n      create: []\n      modify: [src/lib.rs]\n  - test:\n      - exit 3\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - failure is reported\n",
     );
 
     let output = run_dow(dir.path(), &["test", "TASK-T001"]);
@@ -350,7 +350,7 @@ fn cmd_prefix_forces_a_path_to_run_as_command() {
     // would be treated as a (missing) test file.
     write_task(
         &doc,
-        "- [ ] TASK-T001: prefixed\n  - type: test\n  - priority: P1\n  - refs: test\n  - files:\n      create: []\n      modify: [src/lib.rs]\n  - test:\n      - cmd: true\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - command runs\n",
+        "- [ ] TASK-T001: prefixed\n  - type: test\n  - priority: P1\n  - refs: [\"test\"]\n  - files:\n      create: []\n      modify: [src/lib.rs]\n  - test:\n      - cmd: true\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - command runs\n",
     );
 
     let output = run_dow(dir.path(), &["test", "TASK-T001"]);
@@ -368,7 +368,7 @@ fn file_prefix_forces_a_command_like_entry_to_run_as_path() {
     let doc = setup_project(dir.path());
     write_task(
         &doc,
-        "- [ ] TASK-T001: prefixed path\n  - type: test\n  - priority: P1\n  - refs: test\n  - files:\n      create: []\n      modify: [src/lib.rs]\n  - test:\n      - file:tests/test_shell.sh\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - shell adapter runs\n",
+        "- [ ] TASK-T001: prefixed path\n  - type: test\n  - priority: P1\n  - refs: [\"test\"]\n  - files:\n      create: []\n      modify: [src/lib.rs]\n  - test:\n      - file:tests/test_shell.sh\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - shell adapter runs\n",
     );
 
     let output = run_dow(dir.path(), &["test", "TASK-T001"]);
@@ -388,7 +388,7 @@ fn empty_test_list_passes_task_done() {
     let doc = setup_project(dir.path());
     write_task(
         &doc,
-        "- [ ] TASK-T001: no tests\n  - type: docs\n  - priority: P1\n  - refs: user-request\n  - files:\n      create: []\n      modify: [src/lib.rs]\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - done\n",
+        "- [ ] TASK-T001: no tests\n  - type: docs\n  - priority: P1\n  - refs: [\"user-request\"]\n  - files:\n      create: []\n      modify: [src/lib.rs]\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - done\n",
     );
 
     let output = run_dow(dir.path(), &["task", "done", "TASK-T001"]);
@@ -406,7 +406,7 @@ fn test_command_entry_does_not_widen_guard_write_scope() {
     let doc = setup_project(dir.path());
     write_task(
         &doc,
-        "- [ ] TASK-T001: guard scope\n  - type: feat\n  - priority: P1\n  - refs: user-request\n  - files:\n      create: []\n      modify: [src/lib.rs]\n  - test:\n      - cccccccccccccccccccc\n      - bash tests/test_shell.sh\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - done\n",
+        "- [ ] TASK-T001: guard scope\n  - type: feat\n  - priority: P1\n  - refs: [\"user-request\"]\n  - files:\n      create: []\n      modify: [src/lib.rs]\n  - test:\n      - cccccccccccccccccccc\n      - bash tests/test_shell.sh\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - done\n",
     );
     // Sanity: the task parses the command entries as commands.
     let output = run_dow(dir.path(), &["show", "T001", "-v"]);

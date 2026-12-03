@@ -29,3 +29,8 @@ This file is an on-demand guide for the dev-flow workflow. It is not per-turn di
 `/brainstorm` is optional in every mode.
 
 When unsure about command syntax, run `dow <command> --help` or `dow task schema`. Do not guess.
+
+## Task refs
+
+`refs` is a required, non-empty string list of task sources and requirements.
+Use `--refs '["SPEC-AC-001", "user-request"]'`. See `/task` for the rules.

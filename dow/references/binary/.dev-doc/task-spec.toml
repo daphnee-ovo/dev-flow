@@ -30,9 +30,9 @@ description = "Priority: P0 = blocks other work, P1 = important, P2 = optional"
 [[fields]]
 name = "refs"
 required = true
-file_required = false
-kind = "string"
-description = "Reference to the SPEC acceptance criterion or request source"
+file_required = true
+kind = "array"
+description = "Task sources and governing requirements, as a non-empty JSON string list"
 
 [[fields]]
 name = "files"

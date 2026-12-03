@@ -17,7 +17,7 @@ fn broken_project(dir: &Path) {
     let issue_dir = dir.join(".dev-doc").join(&branch).join("issue");
     fs::write(
         task_dir.join("task_2026-05-26.md"),
-        "---\ntitle: TASK - clean\nnums: 1\n---\n\n- [x] TASK-T001: clean task\n  - type: feat\n  - priority: P1\n  - done_when:\n      - work is finished\n",
+        "---\ntitle: TASK - clean\nnums: 1\n---\n\n- [x] TASK-T001: clean task\n  - type: feat\n  - priority: P1\n  - refs: [\"User requested the test task\"]\n  - done_when:\n      - work is finished\n",
     )
     .unwrap();
     fs::write(
@@ -97,7 +97,7 @@ fn validation_passes_for_well_formed_documents() {
     let task_dir = dir.path().join(".dev-doc").join(&branch).join("task");
     fs::write(
         task_dir.join("task_2026-05-26.md"),
-        "---\ntitle: TASK - clean\nnums: 1\n---\n\n- [ ] TASK-T001: clean task\n  - type: feat\n  - priority: P1\n  - done_when:\n      - work is finished\n",
+        "---\ntitle: TASK - clean\nnums: 1\n---\n\n- [ ] TASK-T001: clean task\n  - type: feat\n  - priority: P1\n  - refs: [\"User requested the test task\"]\n  - done_when:\n      - work is finished\n",
     )
     .unwrap();
     fs::write(dir.path().join(".gitignore"), ".dev-doc/**/claim.lock\n").unwrap();

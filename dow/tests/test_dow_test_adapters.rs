@@ -128,7 +128,7 @@ fn setup_package_task(dir: &Path, doc: &Path, package_json: &str, files: &[(&str
     fs::write(
         doc.join("task/task_2026-07-12_1.md"),
         format!(
-            "---\ntitle: TASK - package adapters\nnums: 1\n---\n\n- [ ] TASK-T001: package test adapter\n  - type: test\n  - priority: P1\n  - refs: test\n  - files:\n      create: []\n      modify: []\n  - test:\n{task_file_list}  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - package adapter works\n"
+            "---\ntitle: TASK - package adapters\nnums: 1\n---\n\n- [ ] TASK-T001: package test adapter\n  - type: test\n  - priority: P1\n  - refs: [\"test\"]\n  - files:\n      create: []\n      modify: []\n  - test:\n{task_file_list}  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - package adapter works\n"
         ),
     )
     .unwrap();
@@ -159,7 +159,7 @@ fn test_task_rust_integration_adapter() {
     let doc = setup_project(dir.path());
     fs::write(
         doc.join("task/task_2026-07-12_1.md"),
-        "---\ntitle: TASK - batch\nnums: 4\n---\n\n- [ ] TASK-T001: rust integration\n  - type: test\n  - priority: P1\n  - refs: test\n  - files:\n      create: []\n      modify: []\n  - test:\n      - tests/integration_test.rs\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - integration works\n",
+        "---\ntitle: TASK - batch\nnums: 4\n---\n\n- [ ] TASK-T001: rust integration\n  - type: test\n  - priority: P1\n  - refs: [\"test\"]\n  - files:\n      create: []\n      modify: []\n  - test:\n      - tests/integration_test.rs\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - integration works\n",
     )
     .unwrap();
 
@@ -177,7 +177,7 @@ fn test_task_go_and_shell_adapters() {
     let doc = setup_project(dir.path());
     fs::write(
         doc.join("task/task_2026-07-12_1.md"),
-        "---\ntitle: TASK - batch\nnums: 4\n---\n\n- [ ] TASK-T001: go package\n  - type: test\n  - priority: P1\n  - refs: test\n  - files:\n      create: []\n      modify: []\n  - test:\n      - pkg/pkg_test.go\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - go works\n- [ ] TASK-T002: shell test\n  - type: test\n  - priority: P1\n  - refs: test\n  - files:\n      create: []\n      modify: []\n  - test:\n      - tests/test_shell.sh\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - shell works\n",
+        "---\ntitle: TASK - batch\nnums: 4\n---\n\n- [ ] TASK-T001: go package\n  - type: test\n  - priority: P1\n  - refs: [\"test\"]\n  - files:\n      create: []\n      modify: []\n  - test:\n      - pkg/pkg_test.go\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - go works\n- [ ] TASK-T002: shell test\n  - type: test\n  - priority: P1\n  - refs: [\"test\"]\n  - files:\n      create: []\n      modify: []\n  - test:\n      - tests/test_shell.sh\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - shell works\n",
     )
     .unwrap();
 
@@ -199,7 +199,7 @@ fn test_unsupported_task_file_is_precondition_failure() {
     let doc = setup_project(dir.path());
     fs::write(
         doc.join("task/task_2026-07-12_1.md"),
-        "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: unsupported\n  - type: test\n  - priority: P1\n  - refs: test\n  - files:\n      create: []\n      modify: []\n  - test:\n      - tests/unknown.txt\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - unsupported is reported\n",
+        "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: unsupported\n  - type: test\n  - priority: P1\n  - refs: [\"test\"]\n  - files:\n      create: []\n      modify: []\n  - test:\n      - tests/unknown.txt\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - unsupported is reported\n",
     )
     .unwrap();
     fs::write(dir.path().join("tests/unknown.txt"), "not a test\n").unwrap();

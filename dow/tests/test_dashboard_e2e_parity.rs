@@ -162,7 +162,7 @@ fn workflow_matches_through_cli_and_dashboard() {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(ready, "dashboard did not start");
-    let task = json!({"title":"task","type":"fix","priority":"P1","refs":"test",
+    let task = json!({"title":"task","type":"fix","priority":"P1","refs":["test"],
         "files":{"modify":["src/a.rs"]},"test":["cmd:true"],"depends_on":[],
         "parallel":false,"complexity":"S","done_when":["verified"]});
     let issue = json!({"title":"issue","type":"audit","severity":"P2","location":"src/a.rs:1",
@@ -397,7 +397,7 @@ fn workflow_matches_through_cli_and_dashboard() {
         compare_documents(&cli_project, &api_project);
     }
 
-    let failure = json!({"title":"failing test","type":"test","priority":"P1","refs":"test",
+    let failure = json!({"title":"failing test","type":"test","priority":"P1","refs":["test"],
         "files":{"modify":["src/fail.rs"]},"test":["cmd:false"],"depends_on":[],
         "parallel":false,"complexity":"S","done_when":["verified"]});
     success(cli(cli_project.path(), &["task", "create"], Some(&failure)));

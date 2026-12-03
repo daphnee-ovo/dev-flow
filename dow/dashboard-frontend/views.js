@@ -147,7 +147,7 @@ function renderHomeItems(data) {
           <span class="badge" style="background:var(--color-surface-alt)">${item.complexity || 'S'}</span>
           <span class="badge" style="background:var(--color-surface-alt)">${item.status}</span>
         </div>
-        ${item.refs ? `<div class="refs">refs: ${esc(item.refs)}</div>` : ''}
+        ${item.kind === 'task' && item.refs.length ? `<div class="refs">Sources and requirements:<ul>${item.refs.map(ref => `<li>${esc(ref)}</li>`).join('')}</ul></div>` : ''}
         ${(item.depends_on||[]).length ? `<div style="font-size:12px;color:var(--color-text-muted);margin:8px 0;">Depends: ${item.depends_on.map(esc).join(', ')}</div>` : ''}
         ${renderFilesSection(item)}
         ${renderTestSection(item)}
@@ -407,7 +407,7 @@ function renderTasks(data) {
         ${renderEditableBadge(t.id, 'task', 'complexity', t.complexity || 'S', ['S', 'M', 'L'])}
         ${renderEditableBadge(t.id, 'task', 'type', t.type || 'feat', ['feat', 'fix', 'refactor', 'docs', 'perf', 'test', 'style'])}
       </div>
-      ${t.refs ? `<div class="refs">refs: ${esc(t.refs)}</div>` : ''}
+      ${t.refs.length ? `<div class="refs">Sources and requirements:<ul>${t.refs.map(ref => `<li>${esc(ref)}</li>`).join('')}</ul></div>` : ''}
       ${(t.depends_on||[]).length ? `<div class="deps">← ${t.depends_on.map(esc).join(', ')}</div>` : ''}
       ${renderFilesSection(t)}
       ${renderTestSection(t)}

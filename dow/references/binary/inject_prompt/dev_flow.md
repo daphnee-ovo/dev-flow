@@ -21,7 +21,7 @@ Attend to the injected `dev-flow status` to understand the current state, and ma
 ### DEV phase rules
 - **IMPORTANT: Never modify code without an open task or issue.** If none exists, create one first (`dow task create` or `dow issue create`) before writing any code.
 - When hook output contains `[BLOCKED]`, stop all code modifications. Flow management commands (`dow task create`, `dow issue create`, `dow status`, `/iterate`) remain available.
-- Before starting tasks or issues, use `dow show <task-ids/issue-ids>` for context; mixed IDs are supported. Add `-v` for compacted files and issue locations, or `--fields files,done_when` to select fields. If a task has `refs`, read the corresponding SPEC sections.
+- Before starting tasks or issues, use `dow show <task-ids/issue-ids>` for context; mixed IDs are supported. Add `-v` for compacted files and issue locations, or `--fields files,done_when` to select fields. `refs` is a required non-empty string list recording the task's sources and governing requirements. Read and follow each entry: `SPEC-*` codes must exactly match definitions in `SPEC.md`; other entries state direct user requests or additional task requirements.
 - Do not work on items outside `dow task list`. New requests must first become a task/issue before work begins.
 - Do not modify files outside the current task/issue's declared `files` scope (dirs supported). If additional files need changes, update the task scope first (`dow task update <ID> --files ...`).
 - **Completion sequence (MUST execute immediately, no delay):**
@@ -89,7 +89,7 @@ If NO item has `+`/`-` prefix → full replacement (backward compatible). Mixing
 #### task create — nested file scope
 
 ```json
-{"title":"string", "type":"feat|fix|refactor|docs|perf|test|style", "priority":"P0|P1|P2", "refs":"string", "files":{"create":[], "modify":["src/a.rs"]}, "test":["tests/a.rs"], "depends_on":[], "parallel":false, "complexity":"S|M|L", "done_when":["criterion"]}
+{"title":"string", "type":"feat|fix|refactor|docs|perf|test|style", "priority":"P0|P1|P2", "refs":["SPEC-AC-001","user-request"], "files":{"create":[], "modify":["src/a.rs"]}, "test":["tests/a.rs"], "depends_on":[], "parallel":false, "complexity":"S|M|L", "done_when":["criterion"]}
 ```
 `files.create` and `files.modify` are individually optional, but at least one
 must contain a non-empty path. CLI input uses `--files '{"modify":["src/a.rs"]}'`.

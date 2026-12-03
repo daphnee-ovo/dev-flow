@@ -106,7 +106,7 @@ List all tasks with optional filters.
       "status": "pending",
       "depends_on": [],
       "done_when": ["Login endpoint passes tests"],
-      "refs": "SPEC-AC-001",
+      "refs": ["SPEC-AC-001", "user-request"],
       "files": {
         "create": ["src/auth.rs"],
         "modify": ["src/main.rs"]
@@ -125,6 +125,9 @@ List all tasks with optional filters.
 
 Create a new task.
 
+`refs` is required and must be a list of strings containing at least one entry.
+Every entry must be non-empty.
+
 **Request Body:**
 ```json
 {
@@ -132,7 +135,7 @@ Create a new task.
   "type": "feat",
   "priority": "P0",
   "complexity": "M",
-  "refs": "SPEC-AC-001",
+  "refs": ["SPEC-AC-001", "user-request"],
   "files": {
     "create": ["src/auth.rs"],
     "modify": ["src/main.rs"]
@@ -144,7 +147,7 @@ Create a new task.
 }
 ```
 
-**Required fields:** `title`, `type`, `priority`, `complexity`, `files` (at least one of `create` or `modify` must be non-empty)
+**Required fields:** `title`, `type`, `priority`, `refs`, `depends_on`, `complexity`, `done_when`, `files` (at least one of `create` or `modify` must be non-empty)
 
 **Response 201:** Created task object  
 **Response 400:** Validation error
@@ -171,7 +174,10 @@ Update task fields. Include only fields you want to change.
 { "priority": "P0", "complexity": "L" }
 ```
 
-**Updatable fields:** `status` (`done`/`pending`), `priority`, `type`, `complexity`
+**Updatable fields:** `status` (`done`/`pending`), `title`, `priority`, `type`, `refs`, `files`, `test`, `depends_on`, `parallel`, `complexity`, `done_when`.
+
+When provided, `refs` replaces the whole list and must retain at least one
+non-empty string. Omit it to keep the current list.
 
 **Response 200:** Updated task object  
 **Response 400:** Validation error  
@@ -456,6 +462,8 @@ curl -X POST http://127.0.0.1:9800/api/v1/tasks \
     "type": "feat",
     "priority": "P1",
     "complexity": "S",
+    "refs": ["SPEC-AC-001", "user-request"],
+    "depends_on": [],
     "files": { "modify": ["src/user.rs"] },
     "done_when": ["Validation rejects invalid emails"]
   }'

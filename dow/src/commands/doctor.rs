@@ -667,6 +667,25 @@ fn run_auto_fix(doc_root: &Path, global: bool) -> (Vec<String>, Vec<String>) {
     // before individual files are validated.
     if global {
         migrate_legacy_files(&issue_dir, &task_dir, &mut fixed, &mut unfixable);
+        for path in crate::core::task::all_task_files_including_done(&task_dir) {
+            let migrated = fs::read_to_string(&path)
+                .map_err(|error| error.to_string())
+                .and_then(|content| {
+                    crate::core::task_refs::migrate_task_content(&content)
+                        .map_err(|error| error.to_string())
+                });
+            match migrated {
+                Ok(Some(content)) => match fs::write(&path, content) {
+                    Ok(()) => fixed.push(format!(
+                        "{}: migrated refs to source and requirement lists",
+                        path.display()
+                    )),
+                    Err(error) => unfixable.push(format!("{}: {error}", path.display())),
+                },
+                Ok(None) => {}
+                Err(error) => unfixable.push(format!("{}: {error}", path.display())),
+            }
+        }
     }
 
     if issue_dir.is_dir() {
@@ -758,6 +777,17 @@ fn run_auto_fix(doc_root: &Path, global: bool) -> (Vec<String>, Vec<String>) {
         // Rename the legacy archive `files_test` column to `test`
         let archive_base = crate::core::archive_db::archive_base();
         if archive_base.join("archive.db").exists() {
+            match crate::core::archive_db::open_or_create(&archive_base)
+                .and_then(|conn| crate::core::archive_db::migrate_refs(&conn))
+            {
+                Ok(count) if count > 0 => {
+                    fixed.push(format!("archive.db: migrated refs for {count} tasks"))
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    unfixable.push(format!("archive.db: refs migration failed - {error}"))
+                }
+            }
             match crate::core::archive_db::open_or_create(&archive_base)
                 .and_then(|conn| crate::core::archive_db::migrate_test_column(&conn))
             {

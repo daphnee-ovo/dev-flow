@@ -40,7 +40,7 @@ struct TaskShowOutput {
     r#type: String,
     priority: String,
     status: String,
-    refs: String,
+    refs: Vec<String>,
     complexity: String,
     depends_on: Vec<String>,
     parallel: bool,
@@ -339,7 +339,7 @@ fn tree(args: TaskTreeArgs) -> Result<i32, DowError> {
         }
     }
 
-    let details = crate::core::task::get_all_task_details(&doc_root);
+    let details = crate::core::task::get_all_task_details(&doc_root)?;
     let tasks: std::collections::HashMap<&str, &TaskDetail> =
         details.iter().map(|t| (t.id.as_str(), t)).collect();
 
@@ -380,7 +380,11 @@ impl TreeState<'_> {
     fn label(&self, task: &TaskDetail, suffix: Option<&str>) -> String {
         let mut label = String::new();
         if !self.exclude_done {
-            label.push_str(if task.status == "done" { "[x] " } else { "[ ] " });
+            label.push_str(if task.status == "done" {
+                "[x] "
+            } else {
+                "[ ] "
+            });
         }
         label.push_str(&task.id);
         if self.verbose {
@@ -512,7 +516,7 @@ pub(crate) fn show_value(id: &str, include_files: bool) -> Result<Value, DowErro
     for path in &all_files {
         let filename = path.file_name().unwrap().to_string_lossy().to_string();
         if let Ok(content) = fs::read_to_string(path) {
-            if let Some(detail) = parse_task_detail(&content, &id, &filename) {
+            if let Some(detail) = parse_task_detail(&content, &id, &filename)? {
                 found = Some(detail);
                 break;
             }

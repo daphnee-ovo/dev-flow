@@ -31,7 +31,7 @@ fn setup_rollback_env(dir: &Path) -> std::path::PathBuf {
 
     fs::write(
         doc.join("task/task_2026-07-22.md"),
-        "---\ntitle: TASK - batch 2026-07-22\nnums: 1\n---\n\n- [x] TASK-T001: archived task\n  - type: feat\n  - priority: P1\n  - refs:\n  - files:\n      create: []\n      modify: [src/a.rs]\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - ok\n",
+        "---\ntitle: TASK - batch 2026-07-22\nnums: 1\n---\n\n- [x] TASK-T001: archived task\n  - type: feat\n  - priority: P1\n  - refs: [\"user-request\",\"Preserve commas, punctuation: and requirements\"]\n  - files:\n      create: []\n      modify: [src/a.rs]\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - ok\n",
     )
     .unwrap();
 
@@ -41,7 +41,11 @@ fn setup_rollback_env(dir: &Path) -> std::path::PathBuf {
     )
     .unwrap();
 
-    fs::write(doc.join("CHANGELOG.md"), "# Changelog\n- rollback iteration\n").unwrap();
+    fs::write(
+        doc.join("CHANGELOG.md"),
+        "# Changelog\n- rollback iteration\n",
+    )
+    .unwrap();
     fs::write(dir.join("VERSION"), format!("({})0.1.0\n", branch)).unwrap();
     fs::write(dir.join(".gitignore"), "tmp/\n").unwrap();
 
@@ -109,7 +113,7 @@ fn rollback_restores_into_today_and_renumbers_conflicts() {
             "--priority",
             "P1",
             "--refs",
-            "",
+            r#"["User requested the test task"]"#,
             "--files",
             r#"{"modify":["src/b.rs"]}"#,
             "--depends-on",
@@ -164,14 +168,16 @@ fn rollback_restores_into_today_and_renumbers_conflicts() {
 
     let remapped = json["remapped_ids"].as_array().unwrap();
     assert!(
-        remapped.iter().any(|entry| entry["from"] == "TASK-T001"
-            && entry["to"] == "TASK-T002"),
+        remapped
+            .iter()
+            .any(|entry| entry["from"] == "TASK-T001" && entry["to"] == "TASK-T002"),
         "remapped: {:?}",
         remapped
     );
     assert!(
-        remapped.iter().any(|entry| entry["from"] == "ISSUE-I001"
-            && entry["to"] == "ISSUE-I002"),
+        remapped
+            .iter()
+            .any(|entry| entry["from"] == "ISSUE-I001" && entry["to"] == "ISSUE-I002"),
         "remapped: {:?}",
         remapped
     );
@@ -180,11 +186,29 @@ fn rollback_restores_into_today_and_renumbers_conflicts() {
     let task_content = fs::read_to_string(doc.join(format!("task/task_{}.md", today))).unwrap();
     assert!(task_content.contains("TASK-T001: new task"));
     assert!(task_content.contains("TASK-T002: archived task"));
+    let restored = run_dow(dir.path(), &["show", "T002", "-v"]);
+    assert!(restored.status.success());
+    let restored: serde_json::Value = serde_json::from_slice(&restored.stdout).unwrap();
+    assert_eq!(
+        restored["refs"],
+        serde_json::json!([
+            "user-request",
+            "Preserve commas, punctuation: and requirements"
+        ])
+    );
     assert!(!task_content.contains("done_task_"));
 
     let issue_content = fs::read_to_string(doc.join(format!("issue/issue_{}.md", today))).unwrap();
-    assert!(issue_content.contains("ISSUE-I001"), "content: {}", issue_content);
-    assert!(issue_content.contains("new issue"), "content: {}", issue_content);
+    assert!(
+        issue_content.contains("ISSUE-I001"),
+        "content: {}",
+        issue_content
+    );
+    assert!(
+        issue_content.contains("new issue"),
+        "content: {}",
+        issue_content
+    );
     assert!(
         issue_content.contains("ISSUE-I002") && issue_content.contains("archived issue"),
         "content: {}",
