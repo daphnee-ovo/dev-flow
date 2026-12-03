@@ -124,14 +124,7 @@ pub fn run(args: IterateArgs, human: bool) -> Result<i32, DowError> {
     }
 
     // 2.5 Validate: All .dev-doc files are valid
-    let validation_errors = doc_validator::validate_all(&doc_root_path);
-    if !validation_errors.is_empty() {
-        let msg = format!(
-            "iterate pre-check failed: .dev-doc files contain format errors.\n{}",
-            doc_validator::format_errors_human(&validation_errors)
-        );
-        return Err(DowError::new(msg, 1));
-    }
+    doc_validator::ensure_valid(&doc_root_path)?;
 
     // 2.6 Check persistent docs sync (warn but don't block)
     let doc_warnings = check_persistent_docs_sync(&status_file);

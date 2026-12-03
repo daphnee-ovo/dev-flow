@@ -43,8 +43,8 @@ fn setup_branch_env(dir: &Path) {
     ).unwrap();
     // DEV 阶段需要至少一个未完成 task 避免 BLOCKED
     fs::write(
-        doc.join("task/task_2026-05-26_1.md"),
-        "- [ ] TASK-T001: active work\n  - priority: P1\n",
+        doc.join("task/task_2026-05-26.md"),
+        "---\ntitle: TASK - branch\nnums: 1\n---\n\n- [ ] TASK-T001: active work\n  - priority: P1\n  - done_when:\n      - work is finished\n",
     )
     .unwrap();
 }
@@ -881,8 +881,8 @@ fn test_guard_allows_code_write_with_active_task() {
     let branch = default_branch(&dir);
     let doc = dir.join(".dev-doc").join(&branch);
     fs::write(
-        doc.join("task/task_2026-05-26_1.md"),
-        "- [ ] TASK-T001: active work\n  - priority: P1\n  - files:\n      modify: src/main.rs\n",
+        doc.join("task/task_2026-05-26.md"),
+        "---\ntitle: TASK - branch\nnums: 1\n---\n\n- [ ] TASK-T001: active work\n  - priority: P1\n  - files:\n      modify: src/main.rs\n  - done_when:\n      - work is finished\n",
     )
     .unwrap();
 

@@ -62,8 +62,8 @@ fn setup_env(dir: &Path, phase: &str, mode: &str) {
     // DEV 阶段需要活跃 task
     if phase == "DEV" {
         fs::write(
-            doc.join("task/task_2026-05-31_1.md"),
-            "- [ ] TASK-T001: active\n  - priority: P1\n",
+            doc.join("task/task_2026-05-31.md"),
+            "---\ntitle: TASK - guard\nnums: 1\n---\n\n- [ ] TASK-T001: active\n  - priority: P1\n  - done_when:\n      - work is finished\n",
         )
         .unwrap();
     }
@@ -105,9 +105,9 @@ fn setup_env_with_files(dir: &Path, phase: &str, mode: &str, files: &[&str]) {
 
     let files_str = files.join(", ");
     fs::write(
-        doc.join("task/task_2026-05-31_1.md"),
+        doc.join("task/task_2026-05-31.md"),
         format!(
-            "- [ ] TASK-T001: active\n  - priority: P1\n  - files:\n      modify: {}\n",
+            "---\ntitle: TASK - guard\nnums: 1\n---\n\n- [ ] TASK-T001: active\n  - priority: P1\n  - files:\n      modify: {}\n  - done_when:\n      - work is finished\n",
             files_str
         ),
     )
@@ -329,7 +329,7 @@ fn test_dev_no_active_work_denied() {
     let task_file = dir
         .join(".dev-doc")
         .join(&branch)
-        .join("task/task_2026-05-31_1.md");
+        .join("task/task_2026-05-31.md");
     fs::write(&task_file, "- [x] TASK-T001: done\n  - priority: P1\n").unwrap();
 
     let (stdout, _) = run_guard(&dir, "src/main.rs");
@@ -345,7 +345,7 @@ fn test_dev_no_active_work_tmp_still_allowed() {
     let task_file = dir
         .join(".dev-doc")
         .join(&branch)
-        .join("task/task_2026-05-31_1.md");
+        .join("task/task_2026-05-31.md");
     fs::write(&task_file, "- [x] TASK-T001: done\n  - priority: P1\n").unwrap();
 
     // tmp/ 在 DEV 白名单中，即使无活跃工作也放行

@@ -6,7 +6,7 @@
 // - [Claim Core](../core/claim.rs)
 
 use crate::cli::ClaimArgs;
-use crate::core::{claim, doc_root, item_id};
+use crate::core::{claim, doc_root, doc_validator, item_id};
 use crate::error::DowError;
 use crate::output;
 use serde::Serialize;
@@ -41,6 +41,9 @@ pub fn run(args: ClaimArgs, human: bool) -> Result<i32, DowError> {
     }
 
     if !args.ids.is_empty() {
+        // Documents must be well-formed before a claim can reference them.
+        doc_validator::ensure_valid(&doc_root_path)?;
+
         let normalized: Vec<String> = args
             .ids
             .iter()

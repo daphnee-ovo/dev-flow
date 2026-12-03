@@ -87,16 +87,7 @@ pub(crate) fn update(doc_root: &Path, input: StatusUpdate) -> Result<Option<Stri
             if !has_tasks && !has_issues {
                 return Err(DowError::new("Cannot enter DEV: no open tasks or issues exist. Please create them first using `dow task create` or `dow issue create`.", 1));
             }
-            let errors = doc_validator::validate_all(doc_root);
-            if !errors.is_empty() {
-                return Err(DowError::new(
-                    format!(
-                        "Cannot enter DEV: .dev-doc files have format errors.\n{}",
-                        doc_validator::format_errors_human(&errors)
-                    ),
-                    1,
-                ));
-            }
+            doc_validator::ensure_valid(doc_root)?;
         }
     }
     if let Some(mode) = &input.mode {

@@ -46,6 +46,7 @@
 // - [Task contract](../../references/binary/.dev-doc/task-spec.toml)
 
 use crate::core::reference_spec;
+use crate::error::DowError;
 use std::fs;
 use std::path::Path;
 
@@ -839,6 +840,34 @@ pub fn format_errors_human(errors: &[ValidationError]) -> String {
     }
     out.push_str("\nHint: run `dow doctor --fix` to auto-fix fixable issues.\n");
     out
+}
+
+/// Build the unified failure for a document validation run.
+///
+/// Every caller that validates documents returns this error unchanged, so the
+/// message text, exit code, and repair hint stay identical across commands.
+pub fn validation_error(errors: &[ValidationError]) -> DowError {
+    DowError::new(format_errors_human(errors), 1)
+}
+
+/// Validate every document under `doc_root` and fail with the unified error.
+pub fn ensure_valid(doc_root: &Path) -> Result<(), DowError> {
+    let errors = validate_all(doc_root);
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(validation_error(&errors))
+    }
+}
+
+/// Validate the issue documents under `doc_root` and fail with the unified error.
+pub fn ensure_valid_issues(doc_root: &Path) -> Result<(), DowError> {
+    let errors = validate_all_issues(doc_root);
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(validation_error(&errors))
+    }
 }
 
 // ==================== Utility functions ====================

@@ -37,8 +37,8 @@ fn setup_claim_fixture(dir: &Path) {
     let branch = common::default_branch(dir);
     let task_dir = dir.join(".dev-doc").join(branch).join("task");
     fs::write(
-        task_dir.join("task_2026-08-02_1.md"),
-        "- [ ] TASK-T001: claim timeout test\n  - priority: P1\n",
+        task_dir.join("task_2026-08-02.md"),
+        "---\ntitle: TASK - claim\nnums: 1\n---\n\n- [ ] TASK-T001: claim timeout test\n  - priority: P1\n  - done_when:\n      - claim succeeds\n",
     )
     .unwrap();
     fs::write(dir.join(".gitignore"), ".dev-doc/**/claim.lock\n").unwrap();
@@ -50,7 +50,7 @@ fn setup_issue_claim_fixture(dir: &Path) {
     let branch = common::default_branch(dir);
     let issue_dir = dir.join(".dev-doc").join(branch).join("issue");
     fs::write(
-        issue_dir.join("issue_2026-08-02_1.md"),
+        issue_dir.join("issue_2026-08-02.md"),
         "---\nnums: 1\n---\n\n- [ ] ISSUE-I001：claim output test\n  - type: test\n  - severity: P1\n  - location：src/main.rs:1\n  - description：claim output should include details\n  - reproduce：run dow claim\n  - files_modify: [src/main.rs]\n  - fix：\n",
     )
     .unwrap();
