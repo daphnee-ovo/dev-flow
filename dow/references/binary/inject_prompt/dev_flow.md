@@ -4,6 +4,8 @@
 
 Attend to the injected `dev-flow status` to understand the current state, and make decisions according to that state.
 
+**Strictly adhere to the task's file scope restrictions. Never perform operations outside the authorized scope by any means, including through shell commands.**
+
 ## Discipline
 
 ### Before writing code
@@ -60,6 +62,7 @@ Examples:
 |-----------|---------|-------|
 | create | `echo '<JSON>' \| dow task create` | pipe JSON object or array to stdin; all fields required |
 | list | `dow task list [--all]` | default shows pending only |
+| tree | `dow task tree <ID> [-v] [-d N] [--exclude-done]` | prerequisite dependency tree as plain text; not JSON |
 | show | `dow show <task-ids/issue-ids> [-v] [--fields <names>]` | supports mixed IDs; task and issue show commands remain aliases |
 | claim | `dow claim <TASK-ID or ISSUE-ID> [-v]` | `-v` shows the claimed item and remaining time |
 | update | `dow task update <ID> --field value` | only passed fields change; array fields support incremental syntax |
