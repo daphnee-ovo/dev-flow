@@ -185,6 +185,8 @@ pub enum TaskCommands {
     Remove(TaskRemoveArgs),
     /// List tasks (default: pending only)
     List(TaskListArgs),
+    /// Print a task's prerequisite dependency tree as plain text
+    Tree(TaskTreeArgs),
     /// Legacy alias for `dow show`
     Show {
         /// Task IDs
@@ -218,6 +220,40 @@ pub struct TaskListArgs {
     /// Show all tasks including completed
     #[arg(long)]
     pub all: bool,
+}
+
+#[derive(clap::Args)]
+#[command(after_help = "\
+Output is plain text and does not support JSON; the global -H flag has no effect.
+
+Markers:
+  [ ]  task is pending          [x]  task is done
+  ↑    this prerequisite already appears expanded above; it is not expanded again
+  ⟲    this prerequisite closes a cycle; expansion stops here
+  (missing)  a listed prerequisite has no matching task
+
+Example:
+  dow task tree T042 -v
+  [ ] TASK-T042: Add login flow
+  ├── [ ] TASK-T031: Add user table
+  │   └── [ ] TASK-T012: Design schema
+  └── [ ] TASK-T035: Add session store
+      └── [ ] TASK-T012: Design schema ↑")]
+pub struct TaskTreeArgs {
+    /// Task ID whose prerequisite tree to print
+    pub id: String,
+
+    /// Show task titles alongside IDs
+    #[arg(short = 'v', long)]
+    pub verbose: bool,
+
+    /// Limit expansion depth; 1 shows only direct prerequisites, 0 shows only the root
+    #[arg(short = 'd', long)]
+    pub depth: Option<usize>,
+
+    /// Omit completed tasks and their subtrees, and omit completion markers
+    #[arg(long)]
+    pub exclude_done: bool,
 }
 
 #[derive(clap::Args)]

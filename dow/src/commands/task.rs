@@ -2,14 +2,15 @@
 // - [CLAUDE.md - Task File Format](../../../CLAUDE.md)
 
 use crate::cli::{
-    TaskCommands, TaskCreateArgs, TaskListArgs, TaskRemoveArgs, TaskReopenArgs, TaskUpdateArgs,
+    TaskCommands, TaskCreateArgs, TaskListArgs, TaskRemoveArgs, TaskReopenArgs, TaskTreeArgs,
+    TaskUpdateArgs,
 };
 use crate::core::collections::compact_file_list;
 use crate::core::input_validation::{invalid_json_error, ValidationErrors};
 use crate::core::task::{
     all_task_files_including_done, is_test_command, parse_task_detail, report_task_issues,
-    resolve_task_dir, strip_test_prefix, validate_task_create_map, write_task_batch, TaskFiles,
-    TaskInput, TaskUpdateInput,
+    resolve_task_dir, strip_test_prefix, validate_task_create_map, write_task_batch, TaskDetail,
+    TaskFiles, TaskInput, TaskUpdateInput,
 };
 use crate::core::test_execution::{TestOutcome, TestProgress};
 use crate::core::{item_id, reference_spec};
@@ -68,6 +69,7 @@ pub fn run(command: TaskCommands, human: bool) -> Result<i32, DowError> {
             remove(args, human)
         }
         TaskCommands::List(args) => list(args, human),
+        TaskCommands::Tree(args) => tree(args),
         TaskCommands::Show {
             ids,
             verbose,
@@ -303,6 +305,142 @@ fn list(args: TaskListArgs, human: bool) -> Result<i32, DowError> {
     }
 
     Ok(0)
+}
+
+// ─── Tree ────────────────────────────────────────────────────────────────────
+
+/// Depth value meaning "expand every level".
+const TREE_UNLIMITED: usize = usize::MAX;
+
+struct TreeState<'a> {
+    tasks: std::collections::HashMap<&'a str, &'a TaskDetail>,
+    printed: std::collections::HashSet<String>,
+    path: Vec<String>,
+    verbose: bool,
+    exclude_done: bool,
+    max_depth: usize,
+}
+
+fn tree(args: TaskTreeArgs) -> Result<i32, DowError> {
+    let doc_root = crate::core::doc_root::resolve(crate::core::DOC_DIR);
+    if !doc_root.join("STATUS.yaml").exists() {
+        return Err(DowError::new("no .dev-doc found (run `dow init` first)", 1));
+    }
+
+    if let Some(parsed) = item_id::parse(&args.id) {
+        if parsed.kind == item_id::ItemKind::Issue {
+            return Err(DowError::new(
+                format!(
+                    "{} is an issue ID; `dow task tree` only accepts task IDs",
+                    args.id
+                ),
+                2,
+            ));
+        }
+    }
+
+    let details = crate::core::task::get_all_task_details(&doc_root);
+    let tasks: std::collections::HashMap<&str, &TaskDetail> =
+        details.iter().map(|t| (t.id.as_str(), t)).collect();
+
+    let root_id = item_id::normalize_full(&args.id);
+    let root = tasks
+        .get(root_id.as_str())
+        .copied()
+        .ok_or_else(|| DowError::new(format!("task {} not found", root_id), 1))?;
+
+    let mut state = TreeState {
+        tasks,
+        printed: std::collections::HashSet::new(),
+        path: Vec::new(),
+        verbose: args.verbose,
+        exclude_done: args.exclude_done,
+        max_depth: args.depth.unwrap_or(TREE_UNLIMITED),
+    };
+
+    let mut out = String::new();
+    if !state.is_filtered_out(root) {
+        state.printed.insert(root.id.clone());
+        state.path.push(root.id.clone());
+        out.push_str(&state.label(root, None));
+        out.push('\n');
+        state.render_children(root, 0, "", &mut out);
+        state.path.pop();
+    }
+    print!("{}", out);
+    Ok(0)
+}
+
+impl TreeState<'_> {
+    fn is_filtered_out(&self, task: &TaskDetail) -> bool {
+        self.exclude_done && task.status == "done"
+    }
+
+    /// Render one node's text without its connector prefix.
+    fn label(&self, task: &TaskDetail, suffix: Option<&str>) -> String {
+        let mut label = String::new();
+        if !self.exclude_done {
+            label.push_str(if task.status == "done" { "[x] " } else { "[ ] " });
+        }
+        label.push_str(&task.id);
+        if self.verbose {
+            label.push_str(": ");
+            label.push_str(&task.title);
+        }
+        if let Some(suffix) = suffix {
+            label.push(' ');
+            label.push_str(suffix);
+        }
+        label
+    }
+
+    fn render_children(&mut self, task: &TaskDetail, depth: usize, prefix: &str, out: &mut String) {
+        if depth >= self.max_depth {
+            return;
+        }
+
+        let children: Vec<&str> = task
+            .depends_on
+            .iter()
+            .map(|id| id.as_str())
+            .filter(|id| match self.tasks.get(id) {
+                Some(child) => !self.is_filtered_out(child),
+                None => true,
+            })
+            .collect();
+
+        for (index, child_id) in children.iter().enumerate() {
+            let is_last = index + 1 == children.len();
+            out.push_str(prefix);
+            out.push_str(if is_last { "└── " } else { "├── " });
+            let child_prefix = format!("{}{}", prefix, if is_last { "    " } else { "│   " });
+
+            let Some(child) = self.tasks.get(child_id).copied() else {
+                out.push_str(&format!("{} (missing)", child_id));
+                out.push('\n');
+                continue;
+            };
+
+            if self.path.iter().any(|id| id == &child.id) {
+                out.push_str(&self.label(child, Some("⟲")));
+                out.push('\n');
+                continue;
+            }
+
+            if self.printed.contains(&child.id) {
+                out.push_str(&self.label(child, Some("↑")));
+                out.push('\n');
+                continue;
+            }
+
+            out.push_str(&self.label(child, None));
+            out.push('\n');
+            self.printed.insert(child.id.clone());
+            self.path.push(child.id.clone());
+            self.render_children(child, depth + 1, &child_prefix, out);
+            self.path.pop();
+        }
+    }
 }
 
 fn parse_all_tasks_in_file(content: &str, filename: &str) -> Vec<TaskListItem> {
