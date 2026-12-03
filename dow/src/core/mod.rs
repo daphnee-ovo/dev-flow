@@ -22,6 +22,7 @@ pub mod reference_spec;
 pub mod renumber;
 pub(crate) mod status;
 pub(crate) mod task;
+pub(crate) mod task_refs;
 pub mod task_store;
 pub(crate) mod test_adapters;
 pub(crate) mod test_config;

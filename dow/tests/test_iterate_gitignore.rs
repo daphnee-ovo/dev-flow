@@ -22,7 +22,7 @@ fn setup_iterate_env(dir: &Path, gitignore_dev_doc: bool) {
     // 所有 task 标记完成以通过 iterate 检查
     fs::write(
         doc.join("task/task_2026-07-14.md"),
-        "---\ntitle: TASK - batch 2026-07-14\nnums: 1\n---\n\n- [x] TASK-T001: done\n  - type: feat\n  - priority: P1\n  - refs:\n  - files:\n      create: []\n      modify: []\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - ok\n",
+        "---\ntitle: TASK - batch 2026-07-14\nnums: 1\n---\n\n- [x] TASK-T001: done\n  - type: feat\n  - priority: P1\n  - refs: [\"User requested the test task\"]\n  - files:\n      create: []\n      modify: []\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - ok\n",
     )
     .unwrap();
     fs::write(doc.join("CHANGELOG.md"), "# Changelog\n- test entry\n").unwrap();

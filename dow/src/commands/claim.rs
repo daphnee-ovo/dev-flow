@@ -1,5 +1,4 @@
-// dow/src/commands/
-// ├── claim.rs  -- dow claim (declare current work association)
+// Declare the task or issue associated with the current work.
 //
 // Related Docs:
 // - [Guard Hook](../hooks/guard.rs)
@@ -284,7 +283,7 @@ fn check_dependencies(doc_root: &std::path::Path, ids: &[String]) -> Result<(), 
         return Ok(());
     }
 
-    let all_tasks = crate::core::task::get_all_task_details(doc_root);
+    let all_tasks = crate::core::task::get_all_task_details(doc_root)?;
 
     // Get currently claimed task IDs (excluding the ones being claimed now)
     let currently_claimed: Vec<String> = claim::get_active_claims(doc_root)

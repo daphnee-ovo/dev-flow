@@ -129,10 +129,8 @@ fn parse_spec_doc(doc_type: &str, content: &str) -> serde_json::Value {
         "spec" => {
             "Manual SPEC.md creation is prohibited, must use this command to generate".to_string()
         }
-        _ => {
-            "Manual BRAINSTORM.md creation is prohibited, must use this command to generate"
-                .to_string()
-        }
+        _ => "Manual BRAINSTORM.md creation is prohibited, must use this command to generate"
+            .to_string(),
     };
     result["create_hint"] = json!(create_hint);
 
@@ -297,7 +295,8 @@ fn emit_version(project_root: &Path) {
         .lines()
         .find_map(|line| {
             let pattern = format!("({})", branch);
-            line.starts_with(&pattern).then(|| line[pattern.len()..].trim())
+            line.starts_with(&pattern)
+                .then(|| line[pattern.len()..].trim())
         })
         .or_else(|| {
             content
@@ -492,9 +491,12 @@ fn optional_string_array(
     let Some(value) = table.get(key) else {
         return Vec::new();
     };
-    let array = value
-        .as_array()
-        .unwrap_or_else(|| fail(path, &format!("field '{}': '{}' must be an array", field_name, key)));
+    let array = value.as_array().unwrap_or_else(|| {
+        fail(
+            path,
+            &format!("field '{}': '{}' must be an array", field_name, key),
+        )
+    });
     let mut out = Vec::new();
     for entry in array {
         let item = entry.as_str().unwrap_or_else(|| {
@@ -522,10 +524,7 @@ fn emit_spec(out: &mut String, prefix: &str, spec: &Spec) {
             rust_string(description)
         ));
     }
-    out.push_str(&format!(
-        "pub const {}_FIELDS: &[FieldSpec] = &[\n",
-        prefix
-    ));
+    out.push_str(&format!("pub const {}_FIELDS: &[FieldSpec] = &[\n", prefix));
     for field in &spec.fields {
         out.push_str(&format!(
             "    FieldSpec {{ name: {}, required: {}, file_required: {}, create: {}, update: {}, kind: FieldKind::{}, values: &[{}], properties: &[{}], description: {}, hint: {} }},\n",
@@ -549,10 +548,7 @@ fn emit_spec(out: &mut String, prefix: &str, spec: &Spec) {
 
 /// Generate clap argument structs and their `into_input` conversion.
 fn emit_cli(out: &mut String, type_prefix: &str, spec: &Spec) {
-    for (suffix, accepted) in [
-        ("Create", true),
-        ("Update", false),
-    ] {
+    for (suffix, accepted) in [("Create", true), ("Update", false)] {
         out.push_str(&format!(
             "#[derive(clap::Args)]\npub struct {}{}Args {{\n",
             type_prefix, suffix
@@ -597,6 +593,11 @@ fn emit_cli(out: &mut String, type_prefix: &str, spec: &Spec) {
                     "        if let Some(value) = self.{} {{ input.insert({}, crate::core::reference_spec::InputValue::Text(value)); }}\n",
                     ident,
                     rust_string(&field.name)
+                )),
+                "array" if field.name == "refs" => out.push_str(&format!(
+                    "        if let Some(value) = self.{} {{\n            let refs = match serde_json::from_str::<Vec<String>>(&value) {{\n                Ok(values) => crate::core::reference_spec::InputValue::Values(values),\n                Err(_) => crate::core::reference_spec::InputValue::Raw(value),\n            }};\n            input.insert({}, refs);\n        }}\n",
+                    ident,
+                    rust_string(&field.name),
                 )),
                 "array" => out.push_str(&format!(
                     "        if let Some(value) = self.{} {{ input.insert({}, crate::core::reference_spec::InputValue::Values(value.split(',').map(str::trim).filter(|item| !item.is_empty()).map(str::to_string).collect())); }}\n",

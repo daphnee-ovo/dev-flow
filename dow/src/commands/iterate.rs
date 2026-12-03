@@ -1,52 +1,4 @@
-// FrameworkTree
-// iterate.rs
-// ├── struct IterateOutput
-// ├── enum PreIterateStep
-// ├── run()
-// ├── split_entries()
-// ├── rebuild_entries()
-// ├── archive_task_files()
-// ├── archive_issue_files()
-// ├── count_tasks()
-// ├── describe_pre_iterate_steps()
-// ├── run_pre_iterate()
-// ├── struct PreIterateSnapshot
-// ├── impl PreIterateSnapshot
-// ├── capture()
-// ├── restore()
-// ├── remove_path()
-// ├── read_pre_iterate_steps()
-// ├── parse_pre_iterate_steps()
-// ├── unquote()
-// ├── describe_pre_iterate_step()
-// ├── run_shell_step()
-// ├── sync_version_file()
-// ├── update_package_json_version()
-// ├── update_toml_version()
-// ├── parse_toml_section_header()
-// ├── replace_toml_version_line()
-// ├── find_toml_string_end()
-// ├── git_worktree_paths()
-// ├── git_tracked_paths()
-// ├── count_p0_issues()
-// ├── next_phase()
-// ├── list_archive_files()
-// ├── git_commit()
-// ├── validate_git_add_inputs()
-// ├── run_git()
-// ├── is_dev_doc_gitignored()
-// ├── git_tag()
-// ├── read_changelog_entries()
-// ├── format_commit_message()
-// ├── print_changelog_summary()
-// ├── print_human_preview()
-// ├── generate_token_for_minute()
-// ├── generate_tokens_with_window()
-// ├── check_persistent_docs_sync()
-// └── list_pending_changes()
-
-// dow/src/commands/
-// ├── iterate.rs  -- dow iterate (Iteration Delivery: Validate → Archive → Commit + Tag → Bump)
+// Archive a completed iteration and prepare the next version.
 //
 // Related Docs:
 // - [CLAUDE.md - Commands](../../../CLAUDE.md#Commands)
@@ -56,8 +8,8 @@ use crate::cli::IterateArgs;
 use crate::core::{archive_db, doc_root, doc_validator, version, yaml};
 use crate::error::DowError;
 use crate::output;
-use serde::Serialize;
 use rusqlite::Connection;
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -326,7 +278,8 @@ pub fn run(args: IterateArgs, human: bool) -> Result<i32, DowError> {
     }
     // Filter out all .dev-doc/ paths if gitignored
     let commit_files: Vec<String> = if is_dev_doc_gitignored() {
-        commit_files.into_iter()
+        commit_files
+            .into_iter()
             .filter(|f| !f.starts_with(".dev-doc/") && !f.starts_with(".dev-doc\\"))
             .collect()
     } else {
@@ -429,11 +382,7 @@ fn rebuild_entries(frontmatter: &str, entries: &[(bool, String)], count: usize) 
     output
 }
 
-fn archive_task_files(
-    conn: &Connection,
-    task_dir: &Path,
-    version: &str,
-) -> Result<(), DowError> {
+fn archive_task_files(conn: &Connection, task_dir: &Path, version: &str) -> Result<(), DowError> {
     if !task_dir.is_dir() {
         return Ok(());
     }
@@ -452,7 +401,7 @@ fn archive_task_files(
         let checked: Vec<_> = entries.iter().filter(|(done, _)| *done).cloned().collect();
         if !checked.is_empty() {
             let archived = rebuild_entries(&frontmatter, &checked, checked.len());
-            let tasks = archive_db::parse_task_file(&name, &archived);
+            let tasks = archive_db::parse_task_file(&name, &archived)?;
             for task in &tasks {
                 archive_db::insert_task(conn, version, task)?;
             }
@@ -479,11 +428,7 @@ fn archive_task_files(
     Ok(())
 }
 
-fn archive_issue_files(
-    conn: &Connection,
-    issue_dir: &Path,
-    version: &str,
-) -> Result<(), DowError> {
+fn archive_issue_files(conn: &Connection, issue_dir: &Path, version: &str) -> Result<(), DowError> {
     if !issue_dir.is_dir() {
         return Ok(());
     }
@@ -537,9 +482,7 @@ fn count_tasks(doc_root: &Path) -> (u32, u32) {
     if let Ok(entries) = fs::read_dir(&task_dir) {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().to_string();
-            if !name.starts_with("task_")
-                || !name.ends_with(".md")
-            {
+            if !name.starts_with("task_") || !name.ends_with(".md") {
                 continue;
             }
             if let Ok(content) = fs::read_to_string(entry.path()) {

@@ -62,7 +62,7 @@ fn test_task_ci_expands_task_placeholders() {
     fs::write(dir.path().join("tests/task.sh"), "#!/bin/sh\nexit 0\n").unwrap();
     fs::write(
         doc.join("task/task_2026-07-12_1.md"),
-        "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: config task\n  - type: test\n  - priority: P1\n  - refs: test\n  - files:\n      create: []\n      modify: []\n  - test:\n      - tests/task.sh\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - config works\n",
+        "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: config task\n  - type: test\n  - priority: P1\n  - refs: [\"test\"]\n  - files:\n      create: []\n      modify: []\n  - test:\n      - tests/task.sh\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - config works\n",
     )
     .unwrap();
 
@@ -88,7 +88,7 @@ fn test_empty_task_files_passes() {
     let doc = setup_project(dir.path(), "");
     fs::write(
         doc.join("task/task_2026-07-12_1.md"),
-        "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: empty task\n  - type: docs\n  - priority: P1\n  - refs: test\n  - files:\n      create: []\n      modify: []\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - docs work\n",
+        "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: empty task\n  - type: docs\n  - priority: P1\n  - refs: [\"test\"]\n  - files:\n      create: []\n      modify: []\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - docs work\n",
     )
     .unwrap();
 
@@ -155,12 +155,7 @@ fn test_failed_ci_creates_existing_issue_shape() {
     let issue_file = fs::read_dir(doc.join("issue"))
         .unwrap()
         .flatten()
-        .find(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with("issue_")
-        })
+        .find(|entry| entry.file_name().to_string_lossy().starts_with("issue_"))
         .unwrap();
     let issue = fs::read_to_string(issue_file.path()).unwrap();
     assert!(issue.contains("Test fail:raw failure"));

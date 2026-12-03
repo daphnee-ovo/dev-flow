@@ -29,7 +29,7 @@ fn add_legacy_branch(doc: &Path, branch: &str) {
     fs::write(root.join("CHANGELOG.md"), "# Changelog\n").unwrap();
     fs::write(
         root.join("task/task_2026-07-12.md"),
-        "---\ntitle: TASK - other branch\nnums: 1\n---\n\n- [ ] TASK-T001: other branch\n  - type: feat\n  - priority: P1\n  - refs: user-request\n  - files:\n      create: []\n      modify: [src/lib.rs]\n      test: [tests/a.rs]\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - migrated\n",
+        "---\ntitle: TASK - other branch\nnums: 1\n---\n\n- [ ] TASK-T001: other branch\n  - type: feat\n  - priority: P1\n  - refs: [\"user-request\"]\n  - files:\n      create: []\n      modify: [src/lib.rs]\n      test: [tests/a.rs]\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - migrated\n",
     )
     .unwrap();
 }
@@ -45,7 +45,7 @@ fn run_dow(dir: &Path, args: &[&str]) -> std::process::Output {
 fn write_legacy_task(doc: &Path) {
     fs::write(
         doc.join("task/task_2026-07-12.md"),
-        "---\ntitle: TASK - legacy\nnums: 1\n---\n\n- [ ] TASK-T001: legacy scope\n  - type: feat\n  - priority: P1\n  - refs: user-request\n  - files:\n      create: []\n      modify: [src/lib.rs]\n      test: [tests/a.rs, bash tests/run.sh]\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - legacy migrated\n",
+        "---\ntitle: TASK - legacy\nnums: 1\n---\n\n- [ ] TASK-T001: legacy scope\n  - type: feat\n  - priority: P1\n  - refs: [\"user-request\"]\n  - files:\n      create: []\n      modify: [src/lib.rs]\n      test: [tests/a.rs, bash tests/run.sh]\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - legacy migrated\n",
     )
     .unwrap();
 }
@@ -53,7 +53,7 @@ fn write_legacy_task(doc: &Path) {
 fn write_current_task(doc: &Path) {
     fs::write(
         doc.join("task/task_2026-07-12.md"),
-        "---\ntitle: TASK - current\nnums: 1\n---\n\n- [ ] TASK-T001: current scope\n  - type: feat\n  - priority: P1\n  - refs: user-request\n  - files:\n      create: []\n      modify: [src/lib.rs]\n  - test:\n      - tests/a.rs\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - current layout\n",
+        "---\ntitle: TASK - current\nnums: 1\n---\n\n- [ ] TASK-T001: current scope\n  - type: feat\n  - priority: P1\n  - refs: [\"user-request\"]\n  - files:\n      create: []\n      modify: [src/lib.rs]\n  - test:\n      - tests/a.rs\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - current layout\n",
     )
     .unwrap();
 }

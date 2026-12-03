@@ -1,31 +1,4 @@
-// FrameworkTree
-// context.rs
-// ├── struct ContextOutput
-// ├── struct CodexUserPromptSubmitOutput
-// ├── struct CodexUserPromptSubmitHookSpecificOutput
-// ├── struct TaskStats
-// ├── struct PriorityStats
-// ├── struct CurrentItems
-// ├── run()
-// ├── count_tasks()
-// ├── extract_priority()
-// ├── count_open_issues()
-// ├── count_undone_in_active_tasks()
-// ├── get_claimed_items()
-// ├── get_current_items()
-// ├── get_current_issues()
-// ├── get_current_tasks()
-// ├── format_task_item()
-// ├── extract_refs()
-// ├── extract_complexity()
-// ├── get_last_changelog()
-// ├── read_version_info()
-// ├── print_codex_context()
-// ├── print_human()
-// └── format_human_context()
-
-// dow/src/hooks/
-// ├── context.rs  -- dow hooks context (inject context, replaces inject-context.sh)
+// Render workflow context for agents and users.
 //
 // Related Docs:
 // - [CLAUDE.md - Hooks](../../../CLAUDE.md#hooks)
@@ -569,7 +542,7 @@ fn get_current_tasks(doc_root: &Path) -> Option<CurrentItems> {
     None
 }
 
-// "TASK-T002: xxx" + complexity "M" + refs "SPEC-A01" → "TASK-T002[M]: xxx {refs:[SPEC-A01]}"
+// Task refs are already rendered as a JSON string list in the task file.
 fn format_task_item(title: &str, complexity: &Option<String>, refs: &Option<String>) -> String {
     let base = match complexity {
         Some(c) => {
@@ -582,7 +555,7 @@ fn format_task_item(title: &str, complexity: &Option<String>, refs: &Option<Stri
         None => title.to_string(),
     };
     match refs {
-        Some(r) => format!("{} {{refs:[{}]}}", base, r),
+        Some(r) => format!("{} {{refs:{}}}", base, r),
         None => base,
     }
 }

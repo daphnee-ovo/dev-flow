@@ -55,6 +55,10 @@ task/
 
 遵循 `references/binary/.dev-doc/task-spec.toml` 定义的字段契约（可用 `dow task schema` 查看渲染结果）。
 
+`refs` is a required list of non-empty strings recording task sources and governing requirements. Include at least one entry. `SPEC-*` entries must exactly match definitions in the current `SPEC.md`; other strings describe direct user requests or additional task requirements. Document validation rejects unknown codes and unavailable SPEC files, blocking commands such as `claim` and `iterate`. Plain-text entries do not require SPEC.
+
+JSON: `"refs": ["SPEC-AC-001", "user-request"]`. CLI: `--refs '["SPEC-AC-001", "user-request"]'`. Updating refs replaces the whole list. Only `dow doctor --fix --global` migrates existing task and archive sources; missing sources require the actual basis to be supplied.
+
 **状态标记**：`- [ ]` 未完成，`- [x]` 已完成
 
 **Complexity 与工作模型**：

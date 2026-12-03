@@ -77,7 +77,7 @@ fn test_javascript_task_uses_node_runner() {
     .unwrap();
     fs::write(
         doc.join("task/task_2026-07-12_1.md"),
-        "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: node test\n  - type: test\n  - priority: P1\n  - refs: test\n  - files:\n      create: []\n      modify: []\n  - test:\n      - apps/desktop/tests/node_test.js\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - node test works\n",
+        "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: node test\n  - type: test\n  - priority: P1\n  - refs: [\"test\"]\n  - files:\n      create: []\n      modify: []\n  - test:\n      - apps/desktop/tests/node_test.js\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - node test works\n",
     )
     .unwrap();
 
@@ -107,7 +107,7 @@ fn test_typescript_without_known_runner_is_precondition_failure() {
     .unwrap();
     fs::write(
         doc.join("task/task_2026-07-12_1.md"),
-        "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: unknown ts runner\n  - type: test\n  - priority: P1\n  - refs: test\n  - files:\n      create: []\n      modify: []\n  - test:\n      - tests/example.ts\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - runner is required\n",
+        "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: unknown ts runner\n  - type: test\n  - priority: P1\n  - refs: [\"test\"]\n  - files:\n      create: []\n      modify: []\n  - test:\n      - tests/example.ts\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - runner is required\n",
     )
     .unwrap();
 

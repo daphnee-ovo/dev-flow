@@ -1,46 +1,4 @@
-// FrameworkTree
-// archive_db.rs
-// ├── struct IterationRecord
-// ├── struct TaskRecord
-// ├── struct IssueRecord
-// ├── open_or_create()
-// ├── archive_base()
-// ├── create_tables()
-// ├── insert_iteration()
-// ├── insert_doc()
-// ├── has_legacy_test_column()
-// ├── migrate_test_column()
-// ├── migrate_source_file_names()
-// ├── normalize_source_file_name()
-// ├── insert_task()
-// ├── insert_issue()
-// ├── insert_changelog()
-// ├── struct IterationSummary
-// ├── list_iterations()
-// ├── get_doc()
-// ├── query_tasks()
-// ├── query_issues()
-// ├── query_changelog()
-// ├── find_active_iteration()
-// ├── mark_iteration_revoked()
-// ├── get_stats()
-// ├── parse_task_file()
-// ├── parse_issue_file()
-// ├── parse_changelog()
-// ├── parse_archive_dir_name()
-// ├── migrate_archive_dir()
-// ├── parse_frontmatter_field()
-// ├── strip_field()
-// ├── split_id_title()
-// ├── normalize_task_id()
-// ├── normalize_array()
-// ├── extract_json_array()
-// ├── extract_date_from_dir()
-// ├── mod tests
-// └── test_migrate_drops_mode_column_preserving_data()
-
-// dow/src/core/
-// ├── archive_db.rs  -- SQLite archive storage (schema, read/write, parsing)
+// SQLite archive storage, parsing, and explicit migrations.
 //
 // Related Docs:
 // - [CLAUDE.md - dow CLI](../../../CLAUDE.md#dow-cli)
@@ -68,7 +26,7 @@ pub struct TaskRecord {
     pub title: String,
     pub completed: bool,
     pub priority: Option<String>,
-    pub refs: Option<String>,
+    pub refs: Vec<String>,
     pub files_create: Option<String>,
     pub files_modify: Option<String>,
     /// Test entries; legacy `files.test` entries are merged in by the parser.
@@ -373,7 +331,10 @@ pub fn migrate_source_file_names(conn: &Connection) -> Result<u32, DowError> {
             }
             let rows = conn
                 .execute(
-                    &format!("UPDATE {} SET source_file = ?1 WHERE source_file = ?2", table),
+                    &format!(
+                        "UPDATE {} SET source_file = ?1 WHERE source_file = ?2",
+                        table
+                    ),
                     params![normalized, file],
                 )
                 .map_err(|e| DowError::new(e.to_string(), 1))?;
@@ -409,7 +370,39 @@ fn normalize_source_file_name(name: &str, prefix: &str) -> Option<String> {
     None
 }
 
+/// Convert archived source strings only through doctor --fix --global.
+pub fn migrate_refs(conn: &Connection) -> Result<u32, DowError> {
+    let migrate = || -> Result<u32, Box<dyn std::error::Error>> {
+        let transaction = conn.unchecked_transaction()?;
+        let rows = {
+            let mut statement = transaction.prepare("SELECT id, refs FROM tasks")?;
+            let rows = statement.query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?))
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        let mut count = 0;
+        for (id, raw) in rows {
+            let raw = raw.ok_or_else(|| DowError::new(format!("archived task {id}: missing refs; supply its actual source or requirements"), 2))?;
+            let refs = super::task_refs::migrate(&raw)
+                .map_err(|error| DowError::new(format!("archived task {id}: {error}"), 2))?;
+            let encoded = serde_json::to_string(&refs)?;
+            if raw != encoded {
+                transaction.execute(
+                    "UPDATE tasks SET refs = ?1 WHERE id = ?2",
+                    params![encoded, id],
+                )?;
+                count += 1;
+            }
+        }
+        transaction.commit()?;
+        Ok(count)
+    };
+    migrate().map_err(|error| DowError::new(error.to_string(), 2))
+}
+
 pub fn insert_task(conn: &Connection, version: &str, task: &TaskRecord) -> Result<(), DowError> {
+    super::task_refs::validate(&task.refs)?;
     conn.execute(
         "INSERT INTO tasks (version, source_file, file_title, task_id, title, completed,
          priority, refs, files_create, files_modify, test, depends_on, complexity, done_when)
@@ -422,7 +415,7 @@ pub fn insert_task(conn: &Connection, version: &str, task: &TaskRecord) -> Resul
             task.title,
             task.completed as i32,
             task.priority,
-            task.refs,
+            serde_json::to_string(&task.refs).expect("string lists serialize"),
             task.files_create,
             task.files_modify,
             task.test,
@@ -597,7 +590,13 @@ pub fn query_tasks(
                 title: row.get(3)?,
                 completed: row.get::<_, i32>(4)? != 0,
                 priority: row.get(5)?,
-                refs: row.get(6)?,
+                refs: super::task_refs::parse(&row.get::<_, String>(6)?).map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        6,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })?,
                 files_create: row.get(7)?,
                 files_modify: row.get(8)?,
                 test: row.get(9)?,
@@ -738,8 +737,8 @@ pub fn get_stats(conn: &Connection) -> Result<serde_json::Value, DowError> {
 
 // ─── Parsing Logic ───
 
-/// Parse task file content into TaskRecord list (compatible with old/new formats, old formats are converted)
-pub fn parse_task_file(filename: &str, content: &str) -> Vec<TaskRecord> {
+/// Parse task file content into archive records, preserving refs as lists.
+pub fn parse_task_file(filename: &str, content: &str) -> Result<Vec<TaskRecord>, DowError> {
     let mut tasks = Vec::new();
     let file_title = parse_frontmatter_field(content, "title");
 
@@ -781,7 +780,7 @@ pub fn parse_task_file(filename: &str, content: &str) -> Vec<TaskRecord> {
                         // Old format → convert to priority
                         priority = Some(val);
                     } else if let Some(val) = strip_field(field, "refs:") {
-                        refs = Some(val);
+                        refs = Some(super::task_refs::parse(&val)?);
                     } else if let Some(val) = strip_field(field, "complexity:") {
                         complexity = Some(val);
                     } else if field.starts_with("files:") {
@@ -861,6 +860,12 @@ pub fn parse_task_file(filename: &str, content: &str) -> Vec<TaskRecord> {
                 i += 1;
             }
 
+            let refs = refs.ok_or_else(|| {
+                DowError::new(
+                    format!("{filename}: {task_id}: missing required refs list"),
+                    2,
+                )
+            })?;
             tasks.push(TaskRecord {
                 source_file: filename.to_string(),
                 file_title: file_title.clone(),
@@ -880,7 +885,7 @@ pub fn parse_task_file(filename: &str, content: &str) -> Vec<TaskRecord> {
             i += 1;
         }
     }
-    tasks
+    Ok(tasks)
 }
 
 /// Parse issue file content into IssueRecord list
@@ -1023,7 +1028,7 @@ pub fn migrate_archive_dir(
                 && name.ends_with(".md")
             {
                 if let Ok(content) = fs::read_to_string(entry.path()) {
-                    let tasks = parse_task_file(&name, &content);
+                    let tasks = parse_task_file(&name, &content)?;
                     for task in &tasks {
                         insert_task(conn, version, task)?;
                         count += 1;

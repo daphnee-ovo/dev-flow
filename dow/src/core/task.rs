@@ -478,7 +478,7 @@ pub(crate) struct TaskUpdateInput {
     title: Option<String>,
     task_type: Option<String>,
     priority: Option<String>,
-    refs: Option<String>,
+    refs: Option<Vec<String>>,
     files: Option<TaskFilesInput>,
     test: Option<Vec<String>>,
     depends_on: Option<Vec<String>>,
@@ -499,7 +499,9 @@ pub(crate) fn update_task(id: &str, mut input: TaskUpdateInput) -> Result<(), Do
     for path in &all_files {
         let filename = path.file_name().unwrap().to_string_lossy().to_string();
         if let Ok(content) = fs::read_to_string(path) {
-            if let Some(detail) = parse_task_detail(&content, id, &filename) {
+            if let Some(detail) =
+                parse_task_detail_with_refs(&content, id, &filename, input.refs.as_deref())?
+            {
                 if detail.status == "done" {
                     return Err(DowError::new(
                         format!("cannot update completed task {} (use 'reopen' first)", id),
@@ -604,7 +606,7 @@ pub(crate) fn parse_task_update_input(
         title: option_text(input, "title"),
         task_type: option_text(input, "type"),
         priority: option_text(input, "priority"),
-        refs: option_text(input, "refs"),
+        refs: option_values(input, "refs"),
         files,
         test: option_values(input, "test"),
         depends_on: option_values(input, "depends_on"),
@@ -784,7 +786,7 @@ pub(crate) struct TaskInput {
     pub(crate) title: String,
     pub(crate) r#type: String,
     pub(crate) priority: String,
-    pub(crate) refs: String,
+    pub(crate) refs: Vec<String>,
     pub(crate) files_modify: Vec<String>,
     pub(crate) files_create: Vec<String>,
     pub(crate) test: Vec<String>,
@@ -808,7 +810,7 @@ pub(crate) struct TaskDetail {
     pub(crate) r#type: String,
     pub(crate) priority: String,
     pub(crate) status: String,
-    pub(crate) refs: String,
+    pub(crate) refs: Vec<String>,
     pub(crate) files: TaskFiles,
     pub(crate) test: Vec<String>,
     pub(crate) depends_on: Vec<String>,
@@ -922,7 +924,7 @@ fn task_input_from_map(
         title: task_text(input, "title"),
         r#type: task_text(input, "type"),
         priority: task_text(input, "priority"),
-        refs: task_text(input, "refs"),
+        refs: task_values(input, "refs"),
         files_modify,
         files_create,
         test: task_values(input, "test"),
@@ -1082,9 +1084,10 @@ pub(crate) fn format_task_entry(id: &str, task: &TaskInput) -> String {
     lines.push(format!("- [ ] {}: {}", id, task.title));
     lines.push(format!("  - type: {}", task.r#type));
     lines.push(format!("  - priority: {}", task.priority));
-    if !task.refs.is_empty() {
-        lines.push(format!("  - refs: {}", task.refs));
-    }
+    lines.push(format!(
+        "  - refs: {}",
+        serde_json::to_string(&task.refs).expect("string lists serialize")
+    ));
     lines.push("  - files:".to_string());
     lines.push(format!(
         "      create: [{}]",
@@ -1167,7 +1170,18 @@ pub(crate) fn parse_task_detail(
     content: &str,
     target_id: &str,
     filename: &str,
-) -> Option<TaskDetail> {
+) -> Result<Option<TaskDetail>, DowError> {
+    parse_task_detail_with_refs(content, target_id, filename, None)
+}
+
+/// An explicit replacement lets update repair invalid refs without interpreting
+/// a legacy value or inventing a source. Other readers require valid lists.
+fn parse_task_detail_with_refs(
+    content: &str,
+    target_id: &str,
+    filename: &str,
+    replacement_refs: Option<&[String]>,
+) -> Result<Option<TaskDetail>, DowError> {
     let lines: Vec<&str> = content.lines().collect();
 
     for (i, line) in lines.iter().enumerate() {
@@ -1201,7 +1215,7 @@ pub(crate) fn parse_task_detail(
         // Parse all sub-fields for this task
         let mut task_type = String::new();
         let mut priority = String::new();
-        let mut refs = String::new();
+        let mut refs = replacement_refs.map(<[String]>::to_vec);
         let mut files_create = Vec::new();
         let mut files_modify = Vec::new();
         let mut test = Vec::new();
@@ -1286,11 +1300,15 @@ pub(crate) fn parse_task_detail(
                     .trim()
                     .to_string();
             } else if sub_trimmed.starts_with("- refs:") {
-                refs = sub_trimmed
-                    .strip_prefix("- refs:")
-                    .unwrap()
-                    .trim()
-                    .to_string();
+                if replacement_refs.is_some() {
+                    continue;
+                }
+                refs = Some(
+                    super::task_refs::parse(sub_trimmed.strip_prefix("- refs:").unwrap().trim())
+                        .map_err(|error| {
+                            DowError::new(format!("{filename}: {id}: {error}"), error.exit_code)
+                        })?,
+                );
             } else if sub_trimmed.starts_with("- files:") {
                 in_files = true;
             } else if sub_trimmed.starts_with("- test:") {
@@ -1315,7 +1333,10 @@ pub(crate) fn parse_task_detail(
             }
         }
 
-        return Some(TaskDetail {
+        let refs = refs.ok_or_else(|| {
+            DowError::new(format!("{filename}: {id}: missing required refs list"), 2)
+        })?;
+        return Ok(Some(TaskDetail {
             id,
             title,
             r#type: task_type,
@@ -1336,10 +1357,10 @@ pub(crate) fn parse_task_detail(
             complexity,
             done_when,
             file: filename.to_string(),
-        });
+        }));
     }
 
-    None
+    Ok(None)
 }
 
 /// Parse one block-list `test` entry (`- <entry>`).
@@ -1365,10 +1386,10 @@ pub(crate) fn resolve_task_dir() -> Result<PathBuf, DowError> {
 }
 
 /// Get all task details from a doc_root (used by claim dependency checking)
-pub(crate) fn get_all_task_details(doc_root: &Path) -> Vec<TaskDetail> {
+pub(crate) fn get_all_task_details(doc_root: &Path) -> Result<Vec<TaskDetail>, DowError> {
     let task_dir = doc_root.join("task");
     if !task_dir.is_dir() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let all_files = all_task_files_including_done(&task_dir);
     let mut results = Vec::new();
@@ -1388,7 +1409,7 @@ pub(crate) fn get_all_task_details(doc_root: &Path) -> Vec<TaskDetail> {
                 };
                 if let Some(id) = id {
                     if id.starts_with("TASK-T") {
-                        if let Some(detail) = parse_task_detail(&content, &id, &filename) {
+                        if let Some(detail) = parse_task_detail(&content, &id, &filename)? {
                             results.push(detail);
                         }
                     }
@@ -1397,5 +1418,5 @@ pub(crate) fn get_all_task_details(doc_root: &Path) -> Vec<TaskDetail> {
         }
     }
 
-    results
+    Ok(results)
 }

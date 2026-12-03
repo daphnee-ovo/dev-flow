@@ -43,7 +43,7 @@ fn task_entry(id: &str, title: &str, test_files: &[&str]) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     format!(
-        "- [ ] {}: {}\n  - type: feat\n  - priority: P1\n  - refs: user-request\n  - files:\n      create: []\n      modify: []\n  - test:\n      - {}\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - command output is visible\n",
+        "- [ ] {}: {}\n  - type: feat\n  - priority: P1\n  - refs: [\"user-request\"]\n  - files:\n      create: []\n      modify: []\n  - test:\n      - {}\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - command output is visible\n",
         id, title, tests
     )
 }

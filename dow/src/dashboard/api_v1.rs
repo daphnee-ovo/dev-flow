@@ -352,7 +352,7 @@ struct TaskItemResponse {
     status: String,
     depends_on: Vec<String>,
     done_when: Vec<String>,
-    refs: String,
+    refs: Vec<String>,
     files: TaskFilesResponse,
     test: Vec<String>,
 }
@@ -384,7 +384,8 @@ async fn handle_list_tasks(
 
 fn list_tasks(doc_root: &Path, query: &TaskListQuery) -> Result<TaskListResponse, ApiError> {
     let active_claims = crate::core::claim::get_active_claims(doc_root);
-    let all_details = get_all_task_details(doc_root);
+    let all_details =
+        get_all_task_details(doc_root).map_err(|error| ApiError::Validation(error.to_string()))?;
 
     let items: Vec<TaskItemResponse> = all_details
         .into_iter()
@@ -488,7 +489,8 @@ fn create_task(
         .ok_or_else(|| ApiError::Internal("Task creation returned no ID".to_string()))?;
 
     // Read back the created task
-    let all = get_all_task_details(doc_root);
+    let all =
+        get_all_task_details(doc_root).map_err(|error| ApiError::Validation(error.to_string()))?;
     let detail = all
         .into_iter()
         .find(|t| t.id == id)
@@ -529,7 +531,8 @@ async fn handle_get_task(
 fn get_task(doc_root: &Path, id: &str) -> Result<TaskItemResponse, ApiError> {
     let normalized = item_id::normalize_full(id);
     let active_claims = crate::core::claim::get_active_claims(doc_root);
-    let all = get_all_task_details(doc_root);
+    let all =
+        get_all_task_details(doc_root).map_err(|error| ApiError::Validation(error.to_string()))?;
     let detail = all
         .into_iter()
         .find(|t| t.id == normalized)

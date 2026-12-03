@@ -558,7 +558,10 @@ fn check_agent_file_access(
     }
 
     // Current agent has claim(s) — collect declared file scope
-    let all_tasks = crate::core::task::get_all_task_details(doc_root);
+    let all_tasks = match crate::core::task::get_all_task_details(doc_root) {
+        Ok(tasks) => tasks,
+        Err(error) => return Some(format!("[dev-flow BLOCKED] {error}")),
+    };
     let mut allowed_files: Vec<String> = Vec::new();
 
     for cid in &my_claims {

@@ -122,7 +122,7 @@ TASK_JSON=$(cat <<'EOF'
   "title": "Integration test task",
   "type": "feat",
   "priority": "P1",
-  "refs": "",
+  "refs": ["User requested the test task"],
   "files": {"create": ["test.txt"], "modify": []},
   "test": [],
   "depends_on": [],

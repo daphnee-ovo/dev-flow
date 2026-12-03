@@ -1,22 +1,4 @@
-// FrameworkTree
-// rollback.rs
-// ├── struct RollbackOutput
-// ├── struct RemappedId
-// ├── struct RollbackListOutput
-// ├── struct RollbackListEntry
-// ├── run()
-// ├── run_list()
-// ├── restore_tasks()
-// ├── restore_issues()
-// ├── collect_used_ids()
-// ├── parse_id_num()
-// ├── append_restored_entries()
-// ├── format_task_entry()
-// ├── format_issue_entry()
-// └── rebuild_changelog()
-
-// dow/src/commands/
-// ├── rollback.rs  -- dow rollback (iterate inverse operation: restore archive → rollback version → mark revoked)
+// Restore an archived iteration.
 //
 // Related Docs:
 // - [GitHub issue #10](https://github.com/daphnee-ovo/dev-flow/issues/10)
@@ -350,7 +332,10 @@ fn append_restored_entries(
     }
     content.push_str(entries);
 
-    let count = content.lines().filter(|line| line.starts_with("- [")).count();
+    let count = content
+        .lines()
+        .filter(|line| line.starts_with("- ["))
+        .count();
     let mut updated = String::new();
     for line in content.lines() {
         if line.starts_with("nums:") {
@@ -372,9 +357,10 @@ fn format_task_entry(id: &str, task: &archive_db::TaskRecord) -> String {
     if let Some(ref p) = task.priority {
         out.push_str(&format!("  - priority: {}\n", p));
     }
-    if let Some(ref r) = task.refs {
-        out.push_str(&format!("  - refs: {}\n", r));
-    }
+    out.push_str(&format!(
+        "  - refs: {}\n",
+        serde_json::to_string(&task.refs).expect("string lists serialize")
+    ));
     out.push_str("  - files:\n");
     out.push_str(&format!(
         "      create: {}\n",
@@ -405,7 +391,10 @@ fn format_task_entry(id: &str, task: &archive_db::TaskRecord) -> String {
 fn format_issue_entry(id: &str, issue: &archive_db::IssueRecord) -> String {
     let check = if issue.resolved { "[x]" } else { "[ ]" };
     let issue_type = issue.source_type.as_deref().unwrap_or("other");
-    let mut out = format!("- {} {}: {}\n  - type: {}\n", check, id, issue.title, issue_type);
+    let mut out = format!(
+        "- {} {}: {}\n  - type: {}\n",
+        check, id, issue.title, issue_type
+    );
 
     if let Some(ref s) = issue.severity {
         out.push_str(&format!("  - severity: {}\n", s));

@@ -77,6 +77,30 @@ Main agent directly:
 - No dependencies marked → add them
 - Circular dependencies exist → reorganize
 
+## Task refs
+
+`refs` is a required string list recording why a task exists and the requirements
+it must follow. Include at least one entry; every entry must be non-empty.
+
+- `SPEC-*`: the complete code must match a definition in the current `SPEC.md`.
+  Read and follow the referenced specification.
+- Other strings: mark direct user requests with `user-request`, or state
+  additional task requirements not covered by SPEC.
+
+JSON: `"refs": ["SPEC-AC-001", "user-request"]`. CLI uses the same JSON list,
+quoted for the shell:
+
+```bash
+dow task update T001 --refs '["SPEC-AC-001", "user-request"]'
+```
+
+Document validation rejects unknown SPEC codes and unavailable SPEC files,
+blocking validating commands such as `claim` and `iterate`. Plain-text entries
+do not require SPEC. Updates replace the whole list.
+
+Only `dow doctor --fix --global` migrates legacy sources. Supply missing or
+invalid sources explicitly with `dow task update`; migration does not invent them.
+
 ## Task File Format
 
 Get format via `dow task schema`. Create via `dow task create`.
@@ -86,7 +110,7 @@ individually optional, but at least one must contain a non-empty path; `test`
 is optional and lists test file paths or shell commands:
 
 ```bash
-dow task create --title "Add auth" --type feat --priority P1 --refs user-request \
+dow task create --title "Add auth" --type feat --priority P1 --refs '["SPEC-AC-001", "user-request"]' \
   --files '{"modify":["src/auth.rs"]}' \
   --test "tests/auth.rs,bash tests/auth_e2e.sh" \
   --depends-on "" --complexity S --done-when "auth works"
@@ -98,7 +122,7 @@ the `test` key. The legacy `files_modify`/`files_create`/`files_test` fields and
 
 **Batch creation**: pipe a JSON array to stdin to create multiple tasks at once:
 ```bash
-echo '[{"title":"Task A","type":"feat","priority":"P0","refs":"user-request","files":{"modify":["src/a.rs"]},"test":["tests/a.rs"],"depends_on":[],"parallel":false,"complexity":"S","done_when":["Task A is complete"]},{"title":"Task B","type":"fix","priority":"P1","refs":"user-request","files":{"modify":["src/b.rs"]},"depends_on":["TASK-T001"],"parallel":false,"complexity":"S","done_when":["Task B is complete"]}]' | dow task create
+echo '[{"title":"Task A","type":"feat","priority":"P0","refs":["SPEC-AC-001","user-request"],"files":{"modify":["src/a.rs"]},"test":["tests/a.rs"],"depends_on":[],"parallel":false,"complexity":"S","done_when":["Task A is complete"]},{"title":"Task B","type":"fix","priority":"P1","refs":["SPEC-AC-001","user-request"],"files":{"modify":["src/b.rs"]},"depends_on":["TASK-T001"],"parallel":false,"complexity":"S","done_when":["Task B is complete"]}]' | dow task create
 ```
 This is the preferred method when decomposing multiple tasks — one command instead of N.
 

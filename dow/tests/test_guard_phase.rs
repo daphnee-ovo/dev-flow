@@ -63,7 +63,7 @@ fn setup_env(dir: &Path, phase: &str, mode: &str) {
     if phase == "DEV" {
         fs::write(
             doc.join("task/task_2026-05-31.md"),
-            "---\ntitle: TASK - guard\nnums: 1\n---\n\n- [ ] TASK-T001: active\n  - priority: P1\n  - done_when:\n      - work is finished\n",
+            "---\ntitle: TASK - guard\nnums: 1\n---\n\n- [ ] TASK-T001: active\n  - priority: P1\n  - refs: [\"User requested the test task\"]\n  - done_when:\n      - work is finished\n",
         )
         .unwrap();
     }
@@ -107,7 +107,7 @@ fn setup_env_with_files(dir: &Path, phase: &str, mode: &str, files: &[&str]) {
     fs::write(
         doc.join("task/task_2026-05-31.md"),
         format!(
-            "---\ntitle: TASK - guard\nnums: 1\n---\n\n- [ ] TASK-T001: active\n  - priority: P1\n  - files:\n      modify: {}\n  - done_when:\n      - work is finished\n",
+            "---\ntitle: TASK - guard\nnums: 1\n---\n\n- [ ] TASK-T001: active\n  - priority: P1\n  - refs: [\"User requested the test task\"]\n  - files:\n      modify: {}\n  - done_when:\n      - work is finished\n",
             files_str
         ),
     )
@@ -330,7 +330,11 @@ fn test_dev_no_active_work_denied() {
         .join(".dev-doc")
         .join(&branch)
         .join("task/task_2026-05-31.md");
-    fs::write(&task_file, "- [x] TASK-T001: done\n  - priority: P1\n").unwrap();
+    fs::write(
+        &task_file,
+        "- [x] TASK-T001: done\n  - priority: P1\n  - refs: [\"User requested the test task\"]\n",
+    )
+    .unwrap();
 
     let (stdout, _) = run_guard(&dir, "src/main.rs");
     assert_deny(&stdout);
@@ -346,7 +350,11 @@ fn test_dev_no_active_work_tmp_still_allowed() {
         .join(".dev-doc")
         .join(&branch)
         .join("task/task_2026-05-31.md");
-    fs::write(&task_file, "- [x] TASK-T001: done\n  - priority: P1\n").unwrap();
+    fs::write(
+        &task_file,
+        "- [x] TASK-T001: done\n  - priority: P1\n  - refs: [\"User requested the test task\"]\n",
+    )
+    .unwrap();
 
     // tmp/ 在 DEV 白名单中，即使无活跃工作也放行
     let (stdout, _) = run_guard(&dir, "tmp/scratch.py");
@@ -448,7 +456,8 @@ fn test_dev_another_agent_claim_denied() {
     // Use a non-PID format so it won't be treated as a dead-process takeover.
     let branch = default_branch(&dir);
     let doc = dir.join(".dev-doc").join(&branch);
-    let claim_lock = r#"{"claims":[{"id":"TASK-T001","ts":9999999999,"agent_id":"/dev/pts/999"}],"ttl":600}"#;
+    let claim_lock =
+        r#"{"claims":[{"id":"TASK-T001","ts":9999999999,"agent_id":"/dev/pts/999"}],"ttl":600}"#;
     fs::write(doc.join("claim.lock"), claim_lock).unwrap();
 
     // Current agent is different from /dev/pts/999

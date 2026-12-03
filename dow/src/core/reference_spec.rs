@@ -113,6 +113,7 @@ pub enum Problem {
     NotAllowedValue(Vec<&'static str>),
     WrongKind(&'static str),
     EmptyScope,
+    InvalidRefs,
 }
 
 pub struct InputIssue {
@@ -381,6 +382,7 @@ impl Contract {
                         "{}: at least one non-empty files.create or files.modify path is required",
                         label
                     ),
+                    Problem::InvalidRefs => format!("{}: refs must contain at least one source or requirement; every entry must be a non-empty string", label),
                 }
             })
             .collect()
@@ -396,7 +398,13 @@ impl Contract {
                 }
             }
             (FieldKind::String, InputValue::Text(_)) => None,
-            (FieldKind::Array, InputValue::Values(_)) => None,
+            (FieldKind::Array, InputValue::Values(values)) => {
+                if field.name == "refs" && super::task_refs::validate(values).is_err() {
+                    Some(Problem::InvalidRefs)
+                } else {
+                    None
+                }
+            }
             (FieldKind::Bool, InputValue::Bool(_)) => None,
             (FieldKind::Object, InputValue::Raw(raw)) => match serde_json::from_str::<Value>(raw) {
                 Ok(Value::Object(object)) => {
@@ -421,6 +429,9 @@ impl Contract {
                 }
                 _ => Some(Problem::WrongKind("a JSON object")),
             },
+            (FieldKind::Array, _) if field.name == "refs" => {
+                Some(Problem::WrongKind("a JSON string list"))
+            }
             (kind, _) => Some(Problem::WrongKind(match kind {
                 FieldKind::Enum | FieldKind::String => "a string",
                 FieldKind::Array => "a string list",
@@ -536,6 +547,10 @@ pub fn field_schema_json(field: &FieldSpec, style: SchemaStyle) -> Value {
     }
     if field.kind == FieldKind::Array {
         object.insert("items".to_string(), json!("string"));
+        if field.name == "refs" {
+            object.insert("minItems".to_string(), json!(1));
+            object.insert("non_empty_items".to_string(), json!(true));
+        }
     }
     if field.kind == FieldKind::Object && !field.properties.is_empty() {
         object.insert("at_least_one".to_string(), json!(field.properties));

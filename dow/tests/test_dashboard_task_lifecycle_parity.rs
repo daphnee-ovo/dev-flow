@@ -105,7 +105,7 @@ impl Project {
     }
 
     fn create(&self, title: &str, path: &str, tests: Value, depends: Value) -> String {
-        let input = json!({"title":title,"type":"fix","priority":"P1","refs":"test",
+        let input = json!({"title":title,"type":"fix","priority":"P1","refs":["test"],
             "files":{"modify":[path]},"test":tests,"depends_on":depends,
             "parallel":false,"complexity":"S","done_when":["done"]});
         let output = self.cli(&["task", "create"], Some(&input));
@@ -141,7 +141,7 @@ fn task_updates_use_the_same_validation_and_persist_fields() {
     let project = Project::new();
     let first = project.create("first", "src/a.rs", json!([]), json!([]));
     let second = project.create("second", "src/b.rs", json!([]), json!([]));
-    let update = json!({"title":"updated", "type":"docs", "priority":"P2", "refs":"request",
+    let update = json!({"title":"updated", "type":"docs", "priority":"P2", "refs":["request"],
         "files":{"modify":["src/{x,y}.rs"]}, "test":["cmd:true"],
         "depends_on":[], "parallel":true, "complexity":"M", "done_when":["verified"]});
     let cli = project.cli(&["task", "update", &first], Some(&update));

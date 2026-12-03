@@ -84,7 +84,7 @@ fn task_creation_is_consistent_across_cli_and_dashboard() {
     }
     assert!(ready, "dashboard did not start");
 
-    let base = json!({"title":"parity","type":"fix","priority":"P1","refs":"test",
+    let base = json!({"title":"parity","type":"fix","priority":"P1","refs":["test"],
         "files":{"modify":["src/a.rs"]},"test":[],"depends_on":[],"parallel":false,
         "complexity":"S","done_when":["done"]});
     for files in [
@@ -132,7 +132,25 @@ fn task_creation_is_consistent_across_cli_and_dashboard() {
         );
     }
 
+    for refs in [json!([]), json!([""]), json!(["Request", " "]), json!([1])] {
+        let mut input = base.clone();
+        input["refs"] = refs;
+        assert!(
+            !run_cli(dir.path(), &input).status.success(),
+            "CLI accepted {input}"
+        );
+        assert_eq!(
+            client.post(&url).json(&input).send().unwrap().status(),
+            400,
+            "API accepted {input}"
+        );
+    }
+
     let mut valid = base;
+    valid["refs"] = json!([
+        "User requested parity",
+        "Preserve punctuation, quotes \"and\" colons: intact"
+    ]);
     valid["files"] = json!({"modify":["{,}", "  ", "src/{a,b}.rs"]});
     let cli = run_cli(dir.path(), &valid);
     assert!(
@@ -151,6 +169,8 @@ fn task_creation_is_consistent_across_cli_and_dashboard() {
         .unwrap();
     assert!(show.status.success());
     let cli_show: Value = serde_json::from_slice(&show.stdout).unwrap();
+    assert_eq!(api["refs"], valid["refs"]);
+    assert_eq!(cli_show["refs"], valid["refs"]);
     assert_eq!(api["files"]["modify"], json!(["src/a.rs", "src/b.rs"]));
     // CLI show compacts file paths; the API exposes expanded paths.
     assert_eq!(cli_show["files"]["modify"], json!(["src/{a,b}.rs"]));

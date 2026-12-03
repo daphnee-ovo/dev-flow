@@ -97,6 +97,17 @@ fn test_status_human_output() {
 #[test]
 fn test_status_missing_status_yaml() {
     let dir = tempfile::tempdir().unwrap();
+    // Anchor the empty workflow root and detach so branch auto-initialization
+    // cannot manufacture the STATUS.yaml that this fixture deliberately omits.
+    common::git_init_with_commit(dir.path());
+    assert!(Command::new("git")
+        .args(["checkout", "--detach"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap()
+        .status
+        .success());
+    fs::create_dir(dir.path().join(".dev-doc")).unwrap();
     // 不创建 STATUS.yaml
 
     let output = Command::new(env!("CARGO_BIN_EXE_dow"))

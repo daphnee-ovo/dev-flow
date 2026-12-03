@@ -26,14 +26,14 @@ fn setup_audit_iterate_env(dir: &Path) {
     // One completed task file
     fs::write(
         doc.join("task/task_2026-07-22.md"),
-        "---\ntitle: TASK - batch 2026-07-22\nnums: 1\n---\n\n- [x] TASK-T001: completed task\n  - type: feat\n  - priority: P1\n  - refs:\n  - files:\n      create: []\n      modify: []\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - ok\n",
+        "---\ntitle: TASK - batch 2026-07-22\nnums: 1\n---\n\n- [x] TASK-T001: completed task\n  - type: feat\n  - priority: P1\n  - refs: [\"User requested the test task\"]\n  - files:\n      create: []\n      modify: []\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - ok\n",
     )
     .unwrap();
 
     // One incomplete task file — should be preserved in audit mode
     fs::write(
         doc.join("task/task_2026-07-23.md"),
-        "---\ntitle: TASK - batch 2026-07-23 second\nnums: 1\n---\n\n- [ ] TASK-T002: incomplete task\n  - type: feat\n  - priority: P1\n  - refs:\n  - files:\n      create: []\n      modify: []\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - pending\n",
+        "---\ntitle: TASK - batch 2026-07-23 second\nnums: 1\n---\n\n- [ ] TASK-T002: incomplete task\n  - type: feat\n  - priority: P1\n  - refs: [\"User requested the test task\"]\n  - files:\n      create: []\n      modify: []\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - pending\n",
     )
     .unwrap();
 
@@ -222,7 +222,7 @@ fn normal_mode_iterate_archives_all_task_files() {
     // All tasks marked done
     fs::write(
         doc.join("task/task_2026-07-22.md"),
-        "---\ntitle: TASK - batch 2026-07-22\nnums: 1\n---\n\n- [x] TASK-T001: done\n  - type: feat\n  - priority: P1\n  - refs:\n  - files:\n      create: []\n      modify: []\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - ok\n",
+        "---\ntitle: TASK - batch 2026-07-22\nnums: 1\n---\n\n- [x] TASK-T001: done\n  - type: feat\n  - priority: P1\n  - refs: [\"User requested the test task\"]\n  - files:\n      create: []\n      modify: []\n  - test:\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - ok\n",
     )
     .unwrap();
 
