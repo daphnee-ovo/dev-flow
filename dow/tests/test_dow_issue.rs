@@ -1346,3 +1346,44 @@ fn test_issue_close_accepts_short_id() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn test_doctor_warns_on_legacy_batch_and_source_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_env(&dir.path());
+
+    // Old layout: per-batch filename carrying a source marker, plus a
+    // frontmatter `source:` line. Bare doctor must surface both as
+    // warnings with the migration hint.
+    fs::write(
+        doc.join("issue/issue_other_2026-06-20_1.md"),
+        "---\nsource: other\nnums: 1\n---\n\n- [ ] ISSUE-I001：legacy\n  - severity: P1\n  - location：a.rs:1\n  - description：d\n  - reproduce：r\n  - fix：\n",
+    )
+    .unwrap();
+    fs::write(
+        doc.join("issue/issue_2026-06-21_2.md"),
+        "---\nnums: 1\n---\n\n- [ ] ISSUE-I002：plain batch\n  - type: test\n  - severity: P1\n  - location：a.rs:2\n  - description：d\n  - reproduce：r\n  - fix：\n",
+    )
+    .unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_dow"))
+        .args(["doctor"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    // The legacy filenames also fail date validation, so doctor exits 1;
+    // the assertion target is the warning content, not the exit code.
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    assert!(
+        stdout.contains("legacy per-batch filename"),
+        "missing batch warning: {stdout}"
+    );
+    assert!(
+        stdout.contains("legacy `source:` field"),
+        "missing source warning: {stdout}"
+    );
+    assert!(
+        stdout.contains("dow doctor --fix --global"),
+        "missing fix hint: {stdout}"
+    );
+}

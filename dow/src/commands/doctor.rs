@@ -251,6 +251,8 @@ fn check_doc_root(
     check_test_report(root, total_tasks, done_tasks, &mut root_warnings);
     check_task_nums(root, &mut root_errors);
     check_legacy_test_scope(root, &mut root_warnings);
+    check_legacy_batch_files(root, &mut root_warnings);
+    check_legacy_frontmatter_source(root, &mut root_warnings);
     check_stale_root_files(root, &mut root_warnings);
 
     for ve in &doc_validator::validate_all(root) {
@@ -395,9 +397,55 @@ fn check_legacy_test_scope(doc_root: &Path, warnings: &mut Vec<String>) {
     }
 }
 
+/// Warn on per-batch issue/task filenames (`issue_<date>_<seq>.md`) in any
+/// item directory; only `doctor --fix --global` merges them into per-day files.
+fn check_legacy_batch_files(doc_root: &Path, warnings: &mut Vec<String>) {
+    for dir_name in ["issue", "task"] {
+        let dir = doc_root.join(dir_name);
+        if !dir.is_dir() {
+            continue;
+        }
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if legacy_batch_name(&name).is_some() {
+                    warnings.push(format!(
+                        "{name}: legacy per-batch filename; run `dow doctor --fix --global` to merge it into the per-day file"
+                    ));
+                }
+            }
+        }
+    }
+}
+
+/// Warn on a frontmatter `source:` line in issue/task files; only
+/// `doctor --fix --global` converts it into per-item `type` fields.
+fn check_legacy_frontmatter_source(doc_root: &Path, warnings: &mut Vec<String>) {
+    for dir_name in ["issue", "task"] {
+        let dir = doc_root.join(dir_name);
+        if !dir.is_dir() {
+            continue;
+        }
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if !name.ends_with(".md") {
+                    continue;
+                }
+                if let Ok(content) = fs::read_to_string(entry.path()) {
+                    if extract_frontmatter_source(&content).is_some() {
+                        warnings.push(format!(
+                            "{name}: frontmatter still uses the legacy `source:` field; run `dow doctor --fix --global` to migrate it to per-item `type`"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Warn when the archive database still uses the legacy `files_test` column.
-fn check_archive_test_column(warnings: &mut Vec<String>) {
-    let base = crate::core::archive_db::archive_base();
+fn check_archive_test_column(warnings: &mut Vec<String>) {    let base = crate::core::archive_db::archive_base();
     if !base.join("archive.db").exists() {
         return;
     }
@@ -813,13 +861,25 @@ fn pending_cross_version_migrations(doc_root: &Path) -> Vec<String> {
     pending
 }
 /// A per-batch filename carries more than a date after the item prefix.
+/// Whether a filename is a legacy per-batch item file. Covers both the
+/// plain batch suffix (`issue_<date>_<seq>.md`) and the old source-marked
+/// form (`issue_<source>_<date>_<seq>.md`).
 fn legacy_batch_name(name: &str) -> Option<String> {
-    let rest = name
-        .trim_end_matches(".md")
+    let stem = name.trim_end_matches(".md");
+    let rest = stem
         .strip_prefix("done_task_")
-        .or_else(|| name.trim_end_matches(".md").strip_prefix("task_"))
-        .or_else(|| name.trim_end_matches(".md").strip_prefix("closed_issue_"))
-        .or_else(|| name.trim_end_matches(".md").strip_prefix("issue_"))?;
+        .or_else(|| stem.strip_prefix("task_"))
+        .or_else(|| stem.strip_prefix("closed_issue_"))
+        .or_else(|| stem.strip_prefix("issue_"))?;
+    // Strip an optional legacy source marker before the date.
+    let rest = match find_date_in_name(rest) {
+        Some(_) => rest,
+        None => {
+            let after_marker = rest.split_once('_')?.1;
+            find_date_in_name(after_marker)?;
+            after_marker
+        }
+    };
     let date = find_date_in_name(rest)?;
     let tail = rest.strip_prefix(&date)?.trim_start_matches('_');
     (!tail.is_empty()).then(|| name.to_string())
