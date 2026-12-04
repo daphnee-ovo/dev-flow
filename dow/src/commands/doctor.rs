@@ -9,6 +9,7 @@
 // - [Task contract](../../references/binary/.dev-doc/task-spec.toml)
 
 use crate::cli::DoctorArgs;
+use crate::core::file_snapshot::{self, FileChanges, FileSnapshot};
 use crate::core::item_id::ItemKind;
 use crate::core::{doc_root, doc_validator, reference_spec, yaml};
 use crate::error::DowError;
@@ -32,6 +33,46 @@ struct DoctorOutput {
 pub fn run(args: DoctorArgs, human: bool) -> Result<i32, DowError> {
     let doc_root_path = doc_root::resolve_readonly(crate::core::DOC_DIR);
     let status_file = doc_root_path.join("STATUS.yaml");
+    let roots = doc_roots(&doc_root_path, args.global);
+    let mut unreadable = Vec::new();
+    if args.global {
+        check_readable_tree(
+            &doc_root::project_root().join(crate::core::DOC_DIR),
+            &mut unreadable,
+        );
+    } else {
+        for root in &roots {
+            check_readable_tree(root, &mut unreadable);
+        }
+    }
+    let archive = doc_root::project_root()
+        .join(crate::core::DOC_DIR)
+        .join("archive.db");
+    if fs::symlink_metadata(&archive).is_ok() {
+        if let Err(error) = fs::read(&archive) {
+            unreadable.push(format!(
+                "{}: file cannot be read: {error}",
+                archive.display()
+            ));
+        }
+    }
+    if !unreadable.is_empty() {
+        unreadable.sort();
+        unreadable.dedup();
+        let result = DoctorOutput {
+            pass: false,
+            errors: unreadable,
+            warnings: Vec::new(),
+            ok: Vec::new(),
+            fixed: Vec::new(),
+        };
+        if human {
+            print_human(&result, "");
+        } else {
+            output::print_json(&result);
+        }
+        return Ok(1);
+    }
 
     if !status_file.exists() {
         return Err(DowError::new(
@@ -236,21 +277,78 @@ fn doc_roots(current: &Path, global: bool) -> Vec<PathBuf> {
     if !global {
         return vec![current.to_path_buf()];
     }
-    let Some(base) = current.parent() else {
-        return vec![current.to_path_buf()];
-    };
-    let mut roots: Vec<PathBuf> = fs::read_dir(base)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir() && path.join("STATUS.yaml").exists())
-        .collect();
+    let base = doc_root::project_root().join(crate::core::DOC_DIR);
+    let mut roots = Vec::new();
+    collect_doc_roots(&base, &mut roots);
     roots.sort();
     if !roots.iter().any(|path| path == current) {
         roots.push(current.to_path_buf());
     }
     roots
+}
+
+fn collect_doc_roots(dir: &Path, roots: &mut Vec<PathBuf>) {
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && !matches!(
+                    entry.file_name().to_str(),
+                    Some("task" | "issue" | "archive")
+                )
+            {
+                if path.join("STATUS.yaml").exists() {
+                    roots.push(path.clone());
+                }
+                collect_doc_roots(&path, roots);
+            }
+        }
+    }
+}
+
+/// Readability is a safety gate, before migrations, directory maintenance or
+/// any repair. Text documents must also be decodable by the workflow parsers.
+fn check_readable_tree(dir: &Path, errors: &mut Vec<String>) {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => {
+            errors.push(format!("{}: files cannot be read: {error}", dir.display()));
+            return;
+        }
+    };
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                errors.push(format!("{}: file cannot be read: {error}", dir.display()));
+                continue;
+            }
+        };
+        let path = entry.path();
+        if entry.file_name() == ".lock" {
+            continue;
+        }
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            check_readable_tree(&path, errors);
+        } else {
+            let read = fs::read(&path).and_then(|bytes| {
+                if matches!(
+                    path.extension().and_then(|s| s.to_str()),
+                    Some("md" | "yaml")
+                ) {
+                    String::from_utf8(bytes)
+                        .map(|_| ())
+                        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+                } else {
+                    Ok(())
+                }
+            });
+            if let Err(error) = read {
+                errors.push(format!("{}: file cannot be read: {error}", path.display()));
+            }
+        }
+    }
 }
 
 fn prefix_for(root: &Path, prefixed: bool) -> String {
@@ -497,7 +595,10 @@ fn check_archive_test_column(warnings: &mut Vec<String>) {
     if !base.join("archive.db").exists() {
         return;
     }
-    let Ok(conn) = crate::core::archive_db::open_or_create(&base) else {
+    let Ok(conn) = rusqlite::Connection::open_with_flags(
+        base.join("archive.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    ) else {
         return;
     };
     if crate::core::archive_db::has_legacy_test_column(&conn) {
@@ -704,7 +805,13 @@ fn check_gitignore(fixed: &mut Vec<String>) {
     let required_entries: &[&str] = &[project_temp, claim_lock_entry];
 
     if Path::new(".gitignore").exists() {
-        let content = fs::read_to_string(".gitignore").unwrap_or_default();
+        let content = match fs::read_to_string(".gitignore") {
+            Ok(content) => content,
+            Err(error) => {
+                eprintln!("[dow] warning: .gitignore cannot be read: {error}");
+                return;
+            }
+        };
         let mut new_content = content.clone();
 
         for &entry in required_entries {
@@ -887,9 +994,10 @@ fn pending_cross_version_migrations(doc_root: &Path) -> Vec<String> {
 
     let archive = crate::core::archive_db::archive_base().join("archive.db");
     if archive.exists() {
-        if let Ok(conn) =
-            crate::core::archive_db::open_or_create(&crate::core::archive_db::archive_base())
-        {
+        if let Ok(conn) = rusqlite::Connection::open_with_flags(
+            &archive,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        ) {
             if crate::core::archive_db::has_legacy_test_column(&conn) {
                 pending.push(
                     "archive.db: tasks table still uses the legacy files_test column".to_string(),
@@ -978,9 +1086,8 @@ fn has_legacy_archive_source_file(conn: &rusqlite::Connection) -> bool {
 // Fix logic (from fix.rs) — atomic step engine
 // ══════════════════════════════════════════════════════════════════════════════
 
-/// One atomic fix step. `tracks_files` marks steps that write item
-/// markdown files: they run against a per-root snapshot and are restored
-/// on failure. Archive steps roll back through their own transaction.
+/// File steps plan their exact writes/deletes before snapshotting or applying
+/// them. Archive steps roll back through their own transaction.
 struct FixStep {
     name: &'static str,
     global_only: bool,
@@ -995,72 +1102,6 @@ struct StepFailure {
     step: &'static str,
     message: String,
     restore_errors: Vec<String>,
-}
-
-/// In-memory snapshot of one item directory: file path -> content. Missing
-/// snapshot entries mean "did not exist"; restore removes such files.
-struct DirSnapshot {
-    files: BTreeMap<PathBuf, String>,
-}
-
-impl DirSnapshot {
-    fn take(dir: &Path) -> Self {
-        let mut files = BTreeMap::new();
-        if let Ok(entries) = fs::read_dir(dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    continue;
-                }
-                match fs::read_to_string(&path) {
-                    Ok(content) => {
-                        files.insert(path, content);
-                    }
-                    Err(_) => {
-                        // The file exists but cannot be read; record an
-                        // empty placeholder so restore still knows it was
-                        // here and does not delete it.
-                        files.insert(path, String::new());
-                    }
-                }
-            }
-        }
-        DirSnapshot { files }
-    }
-
-    /// Restore the directory to the snapshot state. Returns the errors for
-    /// files the rollback could not bring back.
-    fn restore(&self, dir: &Path) -> Vec<String> {
-        let mut errors = Vec::new();
-        if let Ok(entries) = fs::read_dir(dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    continue;
-                }
-                if !self.files.contains_key(&path) {
-                    if let Err(error) = fs::remove_file(&path) {
-                        errors.push(format!(
-                            "could not remove file created during the failed step: {}: {error}",
-                            path.display()
-                        ));
-                    }
-                }
-            }
-        }
-        for (path, content) in &self.files {
-            let changed = match fs::read_to_string(path) {
-                Ok(current) => current != *content,
-                Err(_) => true,
-            };
-            if changed {
-                if let Err(error) = fs::write(path, content) {
-                    errors.push(format!("could not restore {}: {error}", path.display()));
-                }
-            }
-        }
-        errors
-    }
 }
 
 /// Run the atomic fix-step chain. Steps run in order and span every
@@ -1136,20 +1177,32 @@ fn run_auto_fix(
             continue;
         }
 
-        let mut snapshots: Vec<(PathBuf, DirSnapshot)> = Vec::new();
-        if step.tracks_files {
-            for root in roots {
-                for dir_name in ["issue", "task"] {
-                    let dir = root.join(dir_name);
-                    if dir.is_dir() {
-                        snapshots.push((dir.clone(), DirSnapshot::take(&dir)));
-                    }
+        let mut changes = FileChanges::new();
+        let (step_fixed, step_unfixable, mut failed) =
+            run_step(step, roots, prefixed, &mut changes);
+        if failed.is_none() {
+            failed = step_unfixable
+                .iter()
+                .find(|message| message.contains("file cannot be read"))
+                .cloned();
+        }
+        unfixable.extend(step_unfixable);
+
+        let snapshot = if step.tracks_files && failed.is_none() {
+            match FileSnapshot::take(changes.keys()) {
+                Ok(snapshot) => Some(snapshot),
+                Err(error) => {
+                    unfixable.push(error.clone());
+                    failed = Some(error);
+                    None
                 }
             }
+        } else {
+            None
+        };
+        if snapshot.is_some() {
+            failed = file_snapshot::apply(&changes).err();
         }
-
-        let (step_fixed, step_unfixable, failed) = run_step(step, roots, prefixed);
-        unfixable.extend(step_unfixable);
 
         if let Some(message) = failed {
             // The step was rolled back, so its own success messages describe
@@ -1157,10 +1210,9 @@ fn run_auto_fix(
             // earlier successful steps stay in `fixed`; data-level unfixable
             // items found by this step stay — they reflect real file content
             // that the rollback restores intact.
-            let mut restore_errors = Vec::new();
-            for (dir, snapshot) in &snapshots {
-                restore_errors.extend(snapshot.restore(dir));
-            }
+            let restore_errors = snapshot
+                .map(|snapshot| snapshot.restore())
+                .unwrap_or_default();
             return (
                 fixed,
                 unfixable,
@@ -1184,6 +1236,7 @@ fn run_step(
     step: &FixStep,
     roots: &[PathBuf],
     prefixed: bool,
+    changes: &mut FileChanges,
 ) -> (Vec<String>, Vec<String>, Option<String>) {
     let mut fixed = Vec::new();
     let mut unfixable = Vec::new();
@@ -1198,6 +1251,7 @@ fn run_step(
                     &root.join("task"),
                     &mut root_fixed,
                     &mut merged_unfixable,
+                    changes,
                 );
                 let prefix = prefix_for(root, prefixed);
                 fixed.extend(root_fixed.into_iter().map(|msg| format!("{prefix}{msg}")));
@@ -1214,26 +1268,20 @@ fn run_step(
                 let prefix = prefix_for(root, prefixed);
                 for path in crate::core::task::all_task_files_including_done(&task_dir) {
                     let migrated = fs::read_to_string(&path)
-                        .map_err(|error| error.to_string())
+                        .map_err(|error| format!("file cannot be read: {error}"))
                         .and_then(|content| {
                             crate::core::task_refs::migrate_task_content(&content)
                                 .map_err(|error| error.to_string())
                         });
                     match migrated {
-                        Ok(Some(content)) => match fs::write(&path, content) {
-                            Ok(()) => fixed.push(format!(
+                        Ok(Some(content)) => {
+                            fixed.push(format!(
                                 "{}{}: migrated refs to source and requirement lists",
                                 prefix,
                                 path.display()
-                            )),
-                            Err(error) => {
-                                return (
-                                    fixed,
-                                    unfixable,
-                                    Some(format!("write {} failed: {error}", path.display())),
-                                );
-                            }
-                        },
+                            ));
+                            changes.insert(path, Some(content.into_bytes()));
+                        }
                         Ok(None) => {}
                         Err(error) => {
                             unfixable.push(format!("{}{}: {error}", prefix, path.display()))
@@ -1255,7 +1303,7 @@ fn run_step(
                         if name.ends_with(".md")
                             && (name.starts_with("issue_") || name.starts_with("closed_issue_"))
                         {
-                            let (f, u) = fix_issue_file(&entry.path());
+                            let (f, u) = fix_issue_file(&entry.path(), changes);
                             fixed.extend(f.into_iter().map(|msg| format!("{prefix}{msg}")));
                             unfixable.extend(u.into_iter().map(|msg| format!("{prefix}{msg}")));
                         }
@@ -1276,7 +1324,7 @@ fn run_step(
                         if name.ends_with(".md")
                             && (name.starts_with("task_") || name.starts_with("done_task_"))
                         {
-                            let (f, u) = fix_task_file(&entry.path());
+                            let (f, u) = fix_task_file(&entry.path(), changes);
                             fixed.extend(f.into_iter().map(|msg| format!("{prefix}{msg}")));
                             unfixable.extend(u.into_iter().map(|msg| format!("{prefix}{msg}")));
                         }
@@ -1287,9 +1335,10 @@ fn run_step(
         "renumber tasks" => {
             for root in roots {
                 let prefix = prefix_for(root, prefixed);
-                match crate::core::renumber::renumber(
+                match crate::core::renumber::plan(
                     &root.join("task"),
                     crate::core::item_id::ItemKind::Task,
+                    changes,
                 ) {
                     Ok(result) => {
                         if result.changed > 0 {
@@ -1312,9 +1361,10 @@ fn run_step(
         "renumber issues" => {
             for root in roots {
                 let prefix = prefix_for(root, prefixed);
-                match crate::core::renumber::renumber(
+                match crate::core::renumber::plan(
                     &root.join("issue"),
                     crate::core::item_id::ItemKind::Issue,
+                    changes,
                 ) {
                     Ok(result) => {
                         if result.changed > 0 {
@@ -1349,29 +1399,28 @@ fn run_step(
                         {
                             continue;
                         }
-                        let Ok(content) = fs::read_to_string(entry.path()) else {
-                            continue;
-                        };
-                        let Some(migrated) = crate::core::task::migrate_legacy_test_scope(&content)
-                        else {
-                            continue;
-                        };
-                        match fs::write(entry.path(), &migrated) {
-                            Ok(()) => fixed.push(format!(
-                                "{prefix}{}: moved tests from files to a top-level test list",
-                                name
-                            )),
+                        let content = match fs::read_to_string(entry.path()) {
+                            Ok(content) => content,
                             Err(error) => {
                                 return (
                                     fixed,
                                     unfixable,
                                     Some(format!(
-                                        "write {} failed: {error}",
+                                        "{}: file cannot be read: {error}",
                                         entry.path().display()
                                     )),
-                                );
+                                )
                             }
-                        }
+                        };
+                        let Some(migrated) = crate::core::task::migrate_legacy_test_scope(&content)
+                        else {
+                            continue;
+                        };
+                        changes.insert(entry.path(), Some(migrated.into_bytes()));
+                        fixed.push(format!(
+                            "{prefix}{}: moved tests from files to a top-level test list",
+                            name
+                        ));
                     }
                 }
             }
@@ -1441,7 +1490,7 @@ where
 }
 
 /// Fix a single issue file, returns (fixed, unfixable)
-fn fix_issue_file(path: &Path) -> (Vec<String>, Vec<String>) {
+fn fix_issue_file(path: &Path, changes: &mut FileChanges) -> (Vec<String>, Vec<String>) {
     let mut fixed = Vec::new();
     let mut unfixable = Vec::new();
     let filename = path
@@ -1452,7 +1501,12 @@ fn fix_issue_file(path: &Path) -> (Vec<String>, Vec<String>) {
 
     let content = match fs::read_to_string(path) {
         Ok(c) => c,
-        Err(_) => return (fixed, unfixable),
+        Err(error) => {
+            return (
+                fixed,
+                vec![format!("{}: file cannot be read: {error}", path.display())],
+            )
+        }
     };
 
     let errors = doc_validator::validate_issue_file(path);
@@ -1512,17 +1566,14 @@ fn fix_issue_file(path: &Path) -> (Vec<String>, Vec<String>) {
     }
 
     if needs_write {
-        if let Err(e) = fs::write(path, &new_content) {
-            eprintln!("[dow doctor] warning: failed to write {}: {}", filename, e);
-            unfixable.push(format!("{}: write failed - {}", filename, e));
-        }
+        changes.insert(path.to_path_buf(), Some(new_content.into_bytes()));
     }
 
     (fixed, unfixable)
 }
 
-/// Fix a single task file, returns (fixed, unfixable)
-fn fix_task_file(path: &Path) -> (Vec<String>, Vec<String>) {
+/// Plan fixes for a single task file, returning (fixed, unfixable).
+fn fix_task_file(path: &Path, changes: &mut FileChanges) -> (Vec<String>, Vec<String>) {
     let mut fixed = Vec::new();
     let mut unfixable = Vec::new();
     let filename = path
@@ -1533,7 +1584,12 @@ fn fix_task_file(path: &Path) -> (Vec<String>, Vec<String>) {
 
     let content = match fs::read_to_string(path) {
         Ok(c) => c,
-        Err(_) => return (fixed, unfixable),
+        Err(error) => {
+            return (
+                fixed,
+                vec![format!("{}: file cannot be read: {error}", path.display())],
+            )
+        }
     };
 
     let errors = doc_validator::validate_task_file(path);
@@ -1572,10 +1628,7 @@ fn fix_task_file(path: &Path) -> (Vec<String>, Vec<String>) {
     }
 
     if needs_write {
-        if let Err(e) = fs::write(path, &new_content) {
-            eprintln!("[dow doctor] warning: failed to write {}: {}", filename, e);
-            unfixable.push(format!("{}: write failed - {}", filename, e));
-        }
+        changes.insert(path.to_path_buf(), Some(new_content.into_bytes()));
     }
 
     (fixed, unfixable)
@@ -1589,9 +1642,10 @@ fn migrate_legacy_files(
     task_dir: &Path,
     fixed: &mut Vec<String>,
     unfixable: &mut Vec<String>,
+    changes: &mut FileChanges,
 ) {
-    migrate_legacy_dir(issue_dir, ItemKind::Issue, fixed, unfixable);
-    migrate_legacy_dir(task_dir, ItemKind::Task, fixed, unfixable);
+    migrate_legacy_dir(issue_dir, ItemKind::Issue, fixed, unfixable, changes);
+    migrate_legacy_dir(task_dir, ItemKind::Task, fixed, unfixable, changes);
 }
 
 fn migrate_legacy_dir(
@@ -1599,6 +1653,7 @@ fn migrate_legacy_dir(
     kind: ItemKind,
     fixed: &mut Vec<String>,
     unfixable: &mut Vec<String>,
+    changes: &mut FileChanges,
 ) {
     if !dir.is_dir() {
         return;
@@ -1634,8 +1689,12 @@ fn migrate_legacy_dir(
         let Some(date) = find_date_in_name(rest.trim_end_matches(".md")) else {
             continue;
         };
-        if let Ok(content) = fs::read_to_string(entry.path()) {
-            groups.entry(date).or_default().push((name, content));
+        match fs::read_to_string(entry.path()) {
+            Ok(content) => groups.entry(date).or_default().push((name, content)),
+            Err(error) => unfixable.push(format!(
+                "{}: file cannot be read: {error}",
+                entry.path().display()
+            )),
         }
     }
 
@@ -1696,23 +1755,14 @@ fn migrate_legacy_dir(
             ),
         };
 
-        if let Err(error) = fs::write(&target_path, &new_content) {
-            unfixable.push(format!("{}: write failed - {}", target_name, error));
-            continue;
-        }
-        let mut removed = 0;
+        changes.insert(target_path, Some(new_content.into_bytes()));
         for name in &legacy_names {
-            if name == &target_name {
-                continue;
-            }
-            match fs::remove_file(dir.join(name)) {
-                Ok(()) => removed += 1,
-                Err(error) => unfixable.push(format!("{}: delete failed - {}", name, error)),
-            }
+            changes.insert(dir.join(name), None);
         }
         fixed.push(format!(
             "{}: merged {} legacy file(s) into the per-day file",
-            target_name, removed
+            target_name,
+            legacy_names.len()
         ));
     }
 }

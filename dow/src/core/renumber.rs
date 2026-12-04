@@ -1,10 +1,3 @@
-// FrameworkTree
-// renumber.rs
-// ├── struct RenumberResult
-// ├── renumber()
-// ├── struct ItemEntry
-// └── find_date_in_name()
-
 // dow/src/core/
 // ├── renumber.rs  -- Shared task/issue ID renumber utility
 //
@@ -16,7 +9,7 @@
 // - [Rollback](../commands/rollback.rs)
 
 use crate::core::item_id::{self, ItemKind};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -32,8 +25,27 @@ pub struct RenumberResult {
 /// Resolves both duplicate IDs and gaps. Modifies all matching files (pending + done/closed).
 /// No-op if IDs are already sequential and conflict-free.
 pub fn renumber(dir: &Path, kind: ItemKind) -> Result<RenumberResult, String> {
+    let mut writes = BTreeMap::new();
+    let result = plan(dir, kind, &mut writes)?;
+    for (path, content) in writes {
+        if let Some(content) = content {
+            fs::write(&path, content).map_err(|e| format!("write {}: {e}", path.display()))?;
+        }
+    }
+    Ok(result)
+}
+
+/// Determine exactly which files need rewriting without modifying them.
+pub fn plan(
+    dir: &Path,
+    kind: ItemKind,
+    writes: &mut BTreeMap<std::path::PathBuf, Option<Vec<u8>>>,
+) -> Result<RenumberResult, String> {
     if !dir.is_dir() {
-        return Ok(RenumberResult { changed: 0, renames: vec![] });
+        return Ok(RenumberResult {
+            changed: 0,
+            renames: vec![],
+        });
     }
 
     let (file_prefix, id_prefix) = match kind {
@@ -54,7 +66,7 @@ pub fn renumber(dir: &Path, kind: ItemKind) -> Result<RenumberResult, String> {
 
     let entries: Vec<_> = match fs::read_dir(dir) {
         Ok(e) => e.flatten().collect(),
-        Err(_) => return Ok(RenumberResult { changed: 0, renames: vec![] }),
+        Err(e) => return Err(format!("cannot read {}: {e}", dir.display())),
     };
 
     for entry in &entries {
@@ -68,10 +80,8 @@ pub fn renumber(dir: &Path, kind: ItemKind) -> Result<RenumberResult, String> {
 
         let date = find_date_in_name(name.trim_end_matches(".md")).unwrap_or_default();
 
-        let content = match fs::read_to_string(entry.path()) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
+        let content = fs::read_to_string(entry.path())
+            .map_err(|e| format!("cannot read {}: {e}", entry.path().display()))?;
 
         for (line_idx, line) in content.lines().enumerate() {
             if !line.starts_with("- [") {
@@ -104,10 +114,16 @@ pub fn renumber(dir: &Path, kind: ItemKind) -> Result<RenumberResult, String> {
                 .enumerate()
                 .all(|(idx, &n)| n == (idx as u32 + 1));
             if is_sequential {
-                return Ok(RenumberResult { changed: 0, renames: vec![] });
+                return Ok(RenumberResult {
+                    changed: 0,
+                    renames: vec![],
+                });
             }
         } else {
-            return Ok(RenumberResult { changed: 0, renames: vec![] });
+            return Ok(RenumberResult {
+                changed: 0,
+                renames: vec![],
+            });
         }
     }
 
@@ -126,26 +142,26 @@ pub fn renumber(dir: &Path, kind: ItemKind) -> Result<RenumberResult, String> {
     for (new_idx, item) in items.iter().enumerate() {
         let new_num = (new_idx + 1) as u32;
         if new_num != item.current_num {
-            file_renames.entry(item.file_path.clone()).or_default().push((
-                item.line_idx,
-                item.current_num,
-                new_num,
-            ));
+            file_renames
+                .entry(item.file_path.clone())
+                .or_default()
+                .push((item.line_idx, item.current_num, new_num));
             global_renames.push((item.current_num, new_num));
         }
     }
 
     if file_renames.is_empty() {
-        return Ok(RenumberResult { changed: 0, renames: vec![] });
+        return Ok(RenumberResult {
+            changed: 0,
+            renames: vec![],
+        });
     }
 
     // Apply line-level replacements per file
     let mut total_changed = 0u32;
     for (file_path, changes) in &file_renames {
-        let content = match fs::read_to_string(file_path) {
-            Ok(c) => c,
-            Err(_) => continue,
-        };
+        let content = fs::read_to_string(file_path)
+            .map_err(|e| format!("cannot read {}: {e}", file_path.display()))?;
         let mut lines: Vec<String> = content.lines().map(|l| l.to_string()).collect();
         for &(line_idx, old_num, new_num) in changes {
             if line_idx < lines.len() {
@@ -160,15 +176,17 @@ pub fn renumber(dir: &Path, kind: ItemKind) -> Result<RenumberResult, String> {
         } else {
             new_content
         };
-        fs::write(file_path, &final_content)
-            .map_err(|e| format!("write {}: {}", file_path.display(), e))?;
+        writes.insert(file_path.clone(), Some(final_content.into_bytes()));
         total_changed += changes.len() as u32;
     }
 
     global_renames.sort();
     global_renames.dedup();
 
-    Ok(RenumberResult { changed: total_changed, renames: global_renames })
+    Ok(RenumberResult {
+        changed: total_changed,
+        renames: global_renames,
+    })
 }
 
 fn find_date_in_name(name: &str) -> Option<String> {

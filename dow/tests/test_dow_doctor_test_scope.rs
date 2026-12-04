@@ -1,5 +1,4 @@
-// tests/
-// ├── test_dow_doctor_test_scope.rs  -- doctor detects and migrates legacy files.test and the archive files_test column
+// Doctor checks, migrations, safety gates, and repair rollback.
 
 mod common;
 
@@ -214,6 +213,81 @@ fn doctor_accepts_current_layout_without_warnings() {
         "warnings: {:?}",
         warnings(&result)
     );
+}
+
+#[test]
+fn unreadable_documents_abort_checks_and_all_fix_modes_before_any_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_project(dir.path());
+    write_legacy_task(&doc);
+    let target = doc.join("task/task_2026-07-12.md");
+    let before = fs::read(&target).unwrap();
+    let unreadable = doc.join("SPEC.md");
+    fs::write(&unreadable, [0xff, 0xfe]).unwrap();
+    let gitignore = fs::read(dir.path().join(".gitignore")).unwrap();
+    for args in [
+        vec!["doctor"],
+        vec!["doctor", "--fix"],
+        vec!["doctor", "--fix", "--force"],
+        vec!["doctor", "--fix", "--global"],
+    ] {
+        let output = run_dow(dir.path(), &args);
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result["pass"], false);
+        let errors = result["errors"].to_string();
+        assert!(
+            errors.contains("SPEC.md") && errors.contains("file cannot be read"),
+            "{errors}"
+        );
+        assert_eq!(fs::read(&target).unwrap(), before);
+        assert_eq!(fs::read(&unreadable).unwrap(), [0xff, 0xfe]);
+        assert_eq!(fs::read(dir.path().join(".gitignore")).unwrap(), gitignore);
+        assert!(!doc.join(".lock").exists());
+        assert!(!doc.parent().unwrap().join(".lock").exists());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_managed_file_is_reported_with_its_path() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_project(dir.path());
+    write_legacy_task(&doc);
+    let task = doc.join("task/task_2026-07-12.md");
+    let before = fs::read(&task).unwrap();
+    fs::set_permissions(&task, fs::Permissions::from_mode(0o000)).unwrap();
+    // A dangling managed file also makes this test deterministic under root.
+    symlink(doc.join("missing"), doc.join("TEST.md")).unwrap();
+    let output = run_dow(dir.path(), &["doctor", "--fix", "--global"]);
+    fs::set_permissions(&task, fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(result["errors"].to_string().contains("file cannot be read"));
+    assert_eq!(fs::read(&task).unwrap(), before);
+    assert!(fs::symlink_metadata(doc.join("TEST.md"))
+        .unwrap()
+        .file_type()
+        .is_symlink());
+}
+
+#[test]
+fn global_fix_covers_nested_branch_roots() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_project(dir.path());
+    add_legacy_branch(&doc, "feature/nested");
+    let nested = doc
+        .parent()
+        .unwrap()
+        .join("feature/nested/task/task_2026-07-12.md");
+    let output = run_dow(dir.path(), &["doctor", "--fix", "--global"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert!(fs::read_to_string(nested).unwrap().contains("  - test:\n"));
 }
 
 fn create_legacy_archive(dir: &Path) {

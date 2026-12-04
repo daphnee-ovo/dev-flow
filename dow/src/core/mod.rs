@@ -12,6 +12,7 @@ pub(crate) mod collections;
 pub mod config;
 pub mod doc_root;
 pub mod doc_validator;
+pub mod file_snapshot;
 pub mod github;
 pub(crate) mod input_validation;
 pub(crate) mod issue;
