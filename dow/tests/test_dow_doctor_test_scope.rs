@@ -524,3 +524,67 @@ fn doctor_fix_rolls_back_a_failed_merge_step_and_keeps_earlier_steps() {
     perms.set_mode(0o644);
     fs::set_permissions(&per_day, perms).unwrap();
 }
+
+#[test]
+fn doctor_failed_step_drops_its_own_partial_success_messages() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_project(dir.path());
+    // A second branch root so the merge step succeeds for one root and then
+    // fails mechanically for the next: the partial success messages of the
+    // failed step must not appear in `fixed`.
+    let other = dir.path().join(".dev-doc").join("feature");
+    fs::create_dir_all(other.join("issue")).unwrap();
+    fs::write(
+        other.join("STATUS.yaml"),
+        "name: test\nphase: DEV\nmode: fast\nupdated: 2026-05-26 10:00\nstarted: 2026-05-26 09:00\n",
+    )
+    .unwrap();
+
+    fs::write(
+        doc.join("issue/issue_2026-07-12_1.md"),
+        "---\nsource: bug\nnums: 1\n---\n\n- [ ] ISSUE-I001: legacy batch\n  - severity: P1\n  - location: src/a.rs:1\n  - desc: legacy\n  - reproduce: run\n  - fix: none\n",
+    )
+    .unwrap();
+    // The first root sorts before "feature", so the merge for the first root
+    // completes (partial success) before the second root's write fails.
+    let blocked_per_day = other.join("issue/issue_2026-07-12.md");
+    fs::write(
+        &blocked_per_day,
+        "---\nnums: 1\n---\n\n- [ ] ISSUE-I003: existing\n  - severity: P1\n  - location: src/c.rs:1\n  - desc: kept\n  - reproduce: run\n  - fix: none\n",
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    let mut perms = fs::metadata(&blocked_per_day).unwrap().permissions();
+    perms.set_mode(0o444);
+    fs::set_permissions(&blocked_per_day, perms).unwrap();
+
+    let output = run_dow(dir.path(), &["doctor", "--fix", "--global"]);
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let fixed: Vec<String> = result["fixed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|value| value.as_str().map(str::to_string))
+        .collect();
+    assert!(
+        fixed.iter().all(|message| !message.contains("merged")),
+        "the rolled-back step's success messages must not appear in fixed: {fixed:?}"
+    );
+    assert!(
+        result["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item.as_str().unwrap().contains("rolled back")),
+        "errors: {:?}",
+        result["errors"]
+    );
+    // The rollback removed the first root's merged file again: the legacy
+    // batch file still exists and the per-day file was never created.
+    assert!(doc.join("issue/issue_2026-07-12_1.md").exists());
+    assert!(!doc.join("issue/issue_2026-07-12.md").exists());
+
+    let mut perms = fs::metadata(&blocked_per_day).unwrap().permissions();
+    perms.set_mode(0o644);
+    fs::set_permissions(&blocked_per_day, perms).unwrap();
+}

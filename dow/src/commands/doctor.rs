@@ -1113,10 +1113,14 @@ fn run_auto_fix(
         }
 
         let (step_fixed, step_unfixable, failed) = run_step(step, roots, prefixed);
-        fixed.extend(step_fixed);
         unfixable.extend(step_unfixable);
 
         if let Some(message) = failed {
+            // The step was rolled back, so its own success messages describe
+            // changes that no longer exist and are dropped. Messages from
+            // earlier successful steps stay in `fixed`; data-level unfixable
+            // items found by this step stay — they reflect real file content
+            // that the rollback restores intact.
             let mut restore_errors = Vec::new();
             for (dir, snapshot) in &snapshots {
                 restore_errors.extend(snapshot.restore(dir));
@@ -1131,6 +1135,7 @@ fn run_auto_fix(
                 }),
             );
         }
+        fixed.extend(step_fixed);
     }
 
     (fixed, unfixable, None)
