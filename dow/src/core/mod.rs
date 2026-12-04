@@ -20,6 +20,7 @@ pub mod platform;
 pub mod process;
 pub mod reference_spec;
 pub mod renumber;
+pub mod repair_lock;
 pub(crate) mod status;
 pub(crate) mod task;
 pub(crate) mod task_refs;

@@ -50,7 +50,10 @@ pub async fn start(doc_root: PathBuf, port: u16, no_open: bool) -> Result<i32, D
     };
 
     let app = Router::new()
-        .nest("/api/v1", crate::dashboard::api_v1::build_v1_router())
+        .nest(
+            "/api/v1",
+            crate::dashboard::api_v1::build_v1_router(state.clone()),
+        )
         .route("/", get(handle_index))
         .route("/assets/{*path}", get(handle_asset))
         .with_state(state);

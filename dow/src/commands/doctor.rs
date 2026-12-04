@@ -30,7 +30,7 @@ struct DoctorOutput {
 }
 
 pub fn run(args: DoctorArgs, human: bool) -> Result<i32, DowError> {
-    let doc_root_path = doc_root::resolve(crate::core::DOC_DIR);
+    let doc_root_path = doc_root::resolve_readonly(crate::core::DOC_DIR);
     let status_file = doc_root_path.join("STATUS.yaml");
 
     if !status_file.exists() {
@@ -43,7 +43,43 @@ pub fn run(args: DoctorArgs, human: bool) -> Result<i32, DowError> {
     let map = yaml::read(&status_file).map_err(|e| DowError::new(e.to_string(), 1))?;
     let phase = map.get("phase").cloned().unwrap_or_default();
 
-    let roots = doc_roots(&doc_root_path, args.global);
+    // Hold the hard repair lock while fixing, so concurrent dow writes to
+    // the covered scope are blocked for the whole run. Acquired before the
+    // pending-migration gate: even a blocked run must not race a repair.
+    let base = doc_root::project_root().join(crate::core::DOC_DIR);
+    let lock_scope = if args.global { &base } else { &doc_root_path };
+    let _repair_lock = if args.fix {
+        match crate::core::repair_lock::acquire(lock_scope, &base) {
+            Ok(lock) => Some(lock),
+            Err(error) => {
+                let message = format!("[dow doctor] {error}");
+                if human {
+                    eprintln!("{message}");
+                } else {
+                    let result = serde_json::json!({
+                        "pass": false,
+                        "errors": [message],
+                        "warnings": [],
+                        "ok": [],
+                    });
+                    output::print_json(&result);
+                }
+                return Ok(2);
+            }
+        }
+    } else {
+        None
+    };
+    doctor_run(args, human, &doc_root_path, &phase)
+}
+
+fn doctor_run(
+    args: DoctorArgs,
+    human: bool,
+    doc_root_path: &Path,
+    phase: &str,
+) -> Result<i32, DowError> {
+    let roots = doc_roots(doc_root_path, args.global);
     let prefixed = roots.len() > 1;
 
     // A plain --fix must not rewrite anything while cross-version migration

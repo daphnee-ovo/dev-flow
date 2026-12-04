@@ -23,7 +23,7 @@ use super::server::AppState;
 
 // ─── Public Router Builder ───────────────────────────────────────────────────
 
-pub fn build_v1_router() -> Router<AppState> {
+pub fn build_v1_router(state: AppState) -> Router<AppState> {
     Router::new()
         // Discovery
         .route("/", get(handle_discovery))
@@ -69,6 +69,27 @@ pub fn build_v1_router() -> Router<AppState> {
         .route("/version", get(handle_get_version))
         // Events
         .route("/events", get(handle_sse_v1))
+        .layer(axum::middleware::from_fn_with_state(
+            state,
+            repair_lock_check,
+        ))
+}
+
+async fn repair_lock_check(
+    State(state): State<AppState>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    if !matches!(
+        *request.method(),
+        axum::http::Method::GET | axum::http::Method::HEAD | axum::http::Method::OPTIONS
+    ) {
+        let base = crate::core::doc_root::project_root().join(crate::core::DOC_DIR);
+        if let Some(reason) = crate::core::repair_lock::blocked_reason(&state.doc_root, &base) {
+            return ApiError::Conflict(reason).into_response();
+        }
+    }
+    next.run(request).await
 }
 
 // ─── Error Types ─────────────────────────────────────────────────────────────

@@ -9,3 +9,4 @@
 - 01:05 feat: issue type migration compares filename marker and source
 - 01:48 fix: ISSUE-I001：Test TASK-T005 fail:error: could not find `Cargo.toml` in `/Users/xinyue/ballad/dev-flow` or any parent directory
 - 03:11 feat: make doctor fix steps atomic with rollback
+- 05:28 feat: doctor

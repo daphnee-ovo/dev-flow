@@ -69,9 +69,10 @@ fn run_command(command: Commands, human: bool) -> Result<i32, error::DowError> {
         let task = tokio::task::spawn_blocking(move || dispatch(command, human));
         match tokio::time::timeout(EXECUTE_TIMEOUT, task).await {
             Ok(Ok(result)) => result,
-            Ok(Err(join_err)) => {
-                Err(error::DowError::new(format!("worker task failed: {}", join_err), 1))
-            }
+            Ok(Err(join_err)) => Err(error::DowError::new(
+                format!("worker task failed: {}", join_err),
+                1,
+            )),
             Err(_) => Err(error::DowError::new(
                 format!(
                     "execution timed out after {}s; command aborted",
@@ -109,10 +110,85 @@ fn timeout_exempt(cmd: &Commands) -> bool {
             | Commands::SelfCheck
             | Commands::Dashboard(_)
             | Commands::Hooks { .. }
+            // Repair steps must unwind normally rather than be killed mid-write.
+            | Commands::Doctor(cli::DoctorArgs { fix: true, .. })
+            | Commands::Fix
     )
 }
 
+/// Classify actual write operations, not entire resource commands. Doctor
+/// acquires its own lock; dashboard mutations are checked per HTTP request.
+fn command_writes_doc(command: &Commands) -> bool {
+    use cli::{
+        BrainstormCommands, ChangelogCommands, IssueCommands, PrdCommands, SpecCommands,
+        TaskCommands,
+    };
+    match command {
+        Commands::Task { command } => !matches!(
+            command,
+            TaskCommands::List(_)
+                | TaskCommands::Tree(_)
+                | TaskCommands::Show { .. }
+                | TaskCommands::Schema
+        ),
+        Commands::Issue { command } => !matches!(
+            command,
+            IssueCommands::List(_) | IssueCommands::Show { .. } | IssueCommands::Schema
+        ),
+        Commands::Changelog { command } => matches!(command, ChangelogCommands::Add(_)),
+        Commands::Brainstorm { command } => matches!(command, BrainstormCommands::Create),
+        Commands::Prd { command } => matches!(command, PrdCommands::Create),
+        Commands::Spec { command } => matches!(command, SpecCommands::Create),
+        Commands::Status(args) => args.command.is_some(),
+        Commands::Hooks { command, .. } => matches!(
+            command,
+            HooksCommands::PostWrite { .. } | HooksCommands::SessionStop
+        ),
+        // Test failures create issues; archive queries may initialize the DB.
+        // Bare doctor also maintains directories/gitignore in its check path.
+        Commands::Doctor(args) => !args.fix,
+        Commands::Test(_)
+        | Commands::Archive { .. }
+        | Commands::Init(_)
+        | Commands::Iterate(_)
+        | Commands::Rollback(_)
+        | Commands::Claim(_) => true,
+        _ => false,
+    }
+}
+
+/// Resolve the current branch doc root and check it against the repair
+/// locks. Returns the blocking reason when a lock covers this branch.
+fn repair_lock_check() -> Result<(), error::DowError> {
+    let doc_root_path = core::doc_root::resolve_readonly(core::DOC_DIR);
+    let base = core::doc_root::project_root().join(core::DOC_DIR);
+    if let Some(reason) = core::repair_lock::blocked_reason(&doc_root_path, &base) {
+        return Err(error::DowError::new(reason, 2));
+    }
+    Ok(())
+}
+
 fn dispatch(command: Commands, human: bool) -> Result<i32, error::DowError> {
+    // Repair-lock pre-check: commands that write to .dev-doc start only
+    // when no doctor repair holds a lock over the branch. At most two
+    // lookups: the branch root, then .dev-doc/.
+    if command_writes_doc(&command) {
+        if let Err(error) = repair_lock_check() {
+            let message = format!("[dow] {error}");
+            if human {
+                eprintln!("{message}");
+            } else {
+                let result = serde_json::json!({
+                    "pass": false,
+                    "errors": [message],
+                    "warnings": [],
+                    "ok": [],
+                });
+                println!("{result}");
+            }
+            return Ok(2);
+        }
+    }
     match command {
         Commands::Show {
             ids,

@@ -728,6 +728,7 @@ fn validate_no_illegal_files(doc_root: &Path) -> Vec<ValidationError> {
         "CHANGELOG.md",
         "STATUS.yaml",
         "claim.lock",
+        ".lock",
     ];
     let valid_subdirs = ["task", "issue"];
 

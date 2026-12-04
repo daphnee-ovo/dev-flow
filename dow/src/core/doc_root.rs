@@ -14,6 +14,15 @@ use std::process::Command;
 /// Automatically create directory and STATUS.yaml for new branches
 /// If base is relative, anchors it to project_root().
 pub fn resolve(base: &str) -> PathBuf {
+    resolve_inner(base, true)
+}
+
+/// Resolve the intended write scope without initializing a new branch.
+pub fn resolve_readonly(base: &str) -> PathBuf {
+    resolve_inner(base, false)
+}
+
+fn resolve_inner(base: &str, initialize: bool) -> PathBuf {
     let raw = Path::new(base);
     let base_path = if raw.is_relative() {
         project_root().join(raw)
@@ -24,6 +33,13 @@ pub fn resolve(base: &str) -> PathBuf {
     if let Some(branch) = current_branch() {
         let branch_path = base_path.join(&branch);
         if branch_path.join("STATUS.yaml").exists() {
+            return branch_path;
+        }
+        // Even nominally read-only commands may initialize a new branch.
+        // Never perform that implicit write while a repair covers the scope.
+        if !initialize
+            || crate::core::repair_lock::blocked_reason(&branch_path, &base_path).is_some()
+        {
             return branch_path;
         }
         // Automatically create branch directory
