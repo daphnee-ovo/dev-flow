@@ -110,7 +110,10 @@ pub enum Commands {
     /// Initialize dev-flow workflow management
     Init(InitArgs),
 
-    /// Diagnose .dev-doc structure, spec, and consistency
+    /// Diagnose .dev-doc structure, spec, and consistency. With --fix, repairs
+    /// run as ordered atomic steps across every branch: a failed step rolls
+    /// back to the state after the last successful step and the run stops
+    /// with the files to inspect and suggested manual repairs
     Doctor(DoctorArgs),
 
     /// Compatibility alias for `dow doctor --fix`

@@ -100,20 +100,9 @@ pub fn run(args: DoctorArgs, human: bool) -> Result<i32, DowError> {
 
     if args.fix {
         let mut unfixable: Vec<String> = Vec::new();
-        for root in &roots {
-            let prefix = prefix_for(root, prefixed);
-            let (fix_fixed, fix_unfixable) = run_auto_fix(root, args.global);
-            fixed.extend(
-                fix_fixed
-                    .into_iter()
-                    .map(|msg| format!("{}{}", prefix, msg)),
-            );
-            unfixable.extend(
-                fix_unfixable
-                    .into_iter()
-                    .map(|msg| format!("{}{}", prefix, msg)),
-            );
-        }
+        let (fix_fixed, fix_unfixable, failure) = run_auto_fix(&roots, args.global, prefixed);
+        fixed.extend(fix_fixed);
+        unfixable.extend(fix_unfixable);
 
         // After fix: reset errors and re-validate from scratch
         errors.clear();
@@ -149,6 +138,30 @@ pub fn run(args: DoctorArgs, human: bool) -> Result<i32, DowError> {
         for u in unfixable {
             if !errors.contains(&u) {
                 errors.push(u);
+            }
+        }
+
+        // A mechanically failed step was rolled back; report the failure and
+        // what a human needs to inspect, then keep the re-validated state.
+        if let Some(step_failure) = failure {
+            let mut message = format!(
+                "fix step '{}' failed and was rolled back to the last successful step: {}",
+                step_failure.step, step_failure.message
+            );
+            message.push_str("\n  later steps were skipped; earlier successful steps were kept");
+            message.push_str(
+                "\n  suggested actions: fix the reported file (check permissions or disk space), then rerun `dow doctor --fix --global`",
+            );
+            for restore_error in &step_failure.restore_errors {
+                message.push_str(&format!("\n  rollback incomplete - {restore_error}"));
+            }
+            if !step_failure.restore_errors.is_empty() {
+                message.push_str(
+                    "\n  the files named above were NOT restored; inspect them by hand before rerunning",
+                );
+            }
+            if !errors.contains(&message) {
+                errors.push(message);
             }
         }
     }
@@ -443,7 +456,8 @@ fn check_legacy_frontmatter_source(doc_root: &Path, warnings: &mut Vec<String>) 
 }
 
 /// Warn when the archive database still uses the legacy `files_test` column.
-fn check_archive_test_column(warnings: &mut Vec<String>) {    let base = crate::core::archive_db::archive_base();
+fn check_archive_test_column(warnings: &mut Vec<String>) {
+    let base = crate::core::archive_db::archive_base();
     if !base.join("archive.db").exists() {
         return;
     }
@@ -846,7 +860,8 @@ fn pending_cross_version_migrations(doc_root: &Path) -> Vec<String> {
                 );
             }
             if has_legacy_archive_refs(&conn) {
-                pending.push("archive.db: archived refs to migrate to JSON string lists".to_string());
+                pending
+                    .push("archive.db: archived refs to migrate to JSON string lists".to_string());
             }
             if has_legacy_archive_source_file(&conn) {
                 pending.push(
@@ -893,13 +908,11 @@ fn has_legacy_archive_refs(conn: &rusqlite::Connection) -> bool {
         .map(|rows| rows.filter_map(|row| row.ok()).collect())
         .unwrap_or_default();
     drop(stmt);
-    rows.into_iter()
-        .flatten()
-        .any(|raw| {
-            crate::core::task_refs::migrate(&raw)
-                .map(|refs| serde_json::to_string(&refs).ok().is_some_and(|e| e != raw))
-                .unwrap_or(true)
-        })
+    rows.into_iter().flatten().any(|raw| {
+        crate::core::task_refs::migrate(&raw)
+            .map(|refs| serde_json::to_string(&refs).ok().is_some_and(|e| e != raw))
+            .unwrap_or(true)
+    })
 }
 
 /// Whether any archived source_file value is still per-batch.
@@ -925,165 +938,465 @@ fn has_legacy_archive_source_file(conn: &rusqlite::Connection) -> bool {
 }
 
 /// Run auto-fix on issue and task files, returns (fixed_items, unfixable_items)
-fn run_auto_fix(doc_root: &Path, global: bool) -> (Vec<String>, Vec<String>) {
+// ══════════════════════════════════════════════════════════════════════════════
+// Fix logic (from fix.rs) — atomic step engine
+// ══════════════════════════════════════════════════════════════════════════════
+
+/// One atomic fix step. `tracks_files` marks steps that write item
+/// markdown files: they run against a per-root snapshot and are restored
+/// on failure. Archive steps roll back through their own transaction.
+struct FixStep {
+    name: &'static str,
+    global_only: bool,
+    tracks_files: bool,
+}
+
+/// A fix step failed mechanically. The step's writes were rolled back to
+/// the end state of the last successful step; `message` explains the
+/// original error and `restore_errors` names files the rollback itself
+/// could not bring back.
+struct StepFailure {
+    step: &'static str,
+    message: String,
+    restore_errors: Vec<String>,
+}
+
+/// In-memory snapshot of one item directory: file path -> content. Missing
+/// snapshot entries mean "did not exist"; restore removes such files.
+struct DirSnapshot {
+    files: BTreeMap<PathBuf, String>,
+}
+
+impl DirSnapshot {
+    fn take(dir: &Path) -> Self {
+        let mut files = BTreeMap::new();
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    continue;
+                }
+                match fs::read_to_string(&path) {
+                    Ok(content) => {
+                        files.insert(path, content);
+                    }
+                    Err(_) => {
+                        // The file exists but cannot be read; record an
+                        // empty placeholder so restore still knows it was
+                        // here and does not delete it.
+                        files.insert(path, String::new());
+                    }
+                }
+            }
+        }
+        DirSnapshot { files }
+    }
+
+    /// Restore the directory to the snapshot state. Returns the errors for
+    /// files the rollback could not bring back.
+    fn restore(&self, dir: &Path) -> Vec<String> {
+        let mut errors = Vec::new();
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    continue;
+                }
+                if !self.files.contains_key(&path) {
+                    if let Err(error) = fs::remove_file(&path) {
+                        errors.push(format!(
+                            "could not remove file created during the failed step: {}: {error}",
+                            path.display()
+                        ));
+                    }
+                }
+            }
+        }
+        for (path, content) in &self.files {
+            let changed = match fs::read_to_string(path) {
+                Ok(current) => current != *content,
+                Err(_) => true,
+            };
+            if changed {
+                if let Err(error) = fs::write(path, content) {
+                    errors.push(format!("could not restore {}: {error}", path.display()));
+                }
+            }
+        }
+        errors
+    }
+}
+
+/// Run the atomic fix-step chain. Steps run in order and span every
+/// document root, because cross-version migrations must adapt all branches
+/// together. On the first mechanical failure the failed step is restored
+/// to the end state of the last successful step, all later steps are
+/// skipped, and the caller renders the human-intervention report.
+/// Data-level unfixable items do not fail a step: they leave the file
+/// structure intact and are reported for manual repair.
+fn run_auto_fix(
+    roots: &[PathBuf],
+    global: bool,
+    prefixed: bool,
+) -> (Vec<String>, Vec<String>, Option<StepFailure>) {
+    let steps = [
+        FixStep {
+            name: "merge legacy per-batch files into per-day files",
+            global_only: true,
+            tracks_files: true,
+        },
+        FixStep {
+            name: "migrate legacy task refs to JSON string lists",
+            global_only: true,
+            tracks_files: true,
+        },
+        FixStep {
+            name: "fix issue files",
+            global_only: false,
+            tracks_files: true,
+        },
+        FixStep {
+            name: "fix task files",
+            global_only: false,
+            tracks_files: true,
+        },
+        FixStep {
+            name: "renumber tasks",
+            global_only: false,
+            tracks_files: true,
+        },
+        FixStep {
+            name: "renumber issues",
+            global_only: false,
+            tracks_files: true,
+        },
+        FixStep {
+            name: "move tests from files to a top-level test list",
+            global_only: true,
+            tracks_files: true,
+        },
+        FixStep {
+            name: "archive.db refs migration",
+            global_only: true,
+            tracks_files: false,
+        },
+        FixStep {
+            name: "archive.db files_test column rename",
+            global_only: true,
+            tracks_files: false,
+        },
+        FixStep {
+            name: "archive.db source_file normalization",
+            global_only: true,
+            tracks_files: false,
+        },
+    ];
+
     let mut fixed = Vec::new();
     let mut unfixable = Vec::new();
 
-    // Fix issue files
-    let issue_dir = doc_root.join("issue");
-    let task_dir = doc_root.join("task");
+    for step in &steps {
+        if step.global_only && !global {
+            continue;
+        }
 
-    // Cross-version migration runs only with --global, so every branch is
-    // adapted together. Legacy per-batch files are merged into per-day files
-    // before individual files are validated.
-    if global {
-        migrate_legacy_files(&issue_dir, &task_dir, &mut fixed, &mut unfixable);
-        for path in crate::core::task::all_task_files_including_done(&task_dir) {
-            let migrated = fs::read_to_string(&path)
-                .map_err(|error| error.to_string())
-                .and_then(|content| {
-                    crate::core::task_refs::migrate_task_content(&content)
+        let mut snapshots: Vec<(PathBuf, DirSnapshot)> = Vec::new();
+        if step.tracks_files {
+            for root in roots {
+                for dir_name in ["issue", "task"] {
+                    let dir = root.join(dir_name);
+                    if dir.is_dir() {
+                        snapshots.push((dir.clone(), DirSnapshot::take(&dir)));
+                    }
+                }
+            }
+        }
+
+        let (step_fixed, step_unfixable, failed) = run_step(step, roots, prefixed);
+        fixed.extend(step_fixed);
+        unfixable.extend(step_unfixable);
+
+        if let Some(message) = failed {
+            let mut restore_errors = Vec::new();
+            for (dir, snapshot) in &snapshots {
+                restore_errors.extend(snapshot.restore(dir));
+            }
+            return (
+                fixed,
+                unfixable,
+                Some(StepFailure {
+                    step: step.name,
+                    message,
+                    restore_errors,
+                }),
+            );
+        }
+    }
+
+    (fixed, unfixable, None)
+}
+
+/// Execute one fix step across all roots. The returned `Option<String>` is
+/// `Some(failure)` only on a mechanical write error that leaves the step
+/// half-applied.
+fn run_step(
+    step: &FixStep,
+    roots: &[PathBuf],
+    prefixed: bool,
+) -> (Vec<String>, Vec<String>, Option<String>) {
+    let mut fixed = Vec::new();
+    let mut unfixable = Vec::new();
+
+    match step.name {
+        "merge legacy per-batch files into per-day files" => {
+            let mut merged_unfixable = Vec::new();
+            for root in roots {
+                let mut root_fixed = Vec::new();
+                migrate_legacy_files(
+                    &root.join("issue"),
+                    &root.join("task"),
+                    &mut root_fixed,
+                    &mut merged_unfixable,
+                );
+                let prefix = prefix_for(root, prefixed);
+                fixed.extend(root_fixed.into_iter().map(|msg| format!("{prefix}{msg}")));
+            }
+            // A merge reports either a write or delete failure, both
+            // mechanical: the whole step must roll back.
+            if let Some(message) = merged_unfixable.first() {
+                return (fixed, unfixable, Some(message.clone()));
+            }
+        }
+        "migrate legacy task refs to JSON string lists" => {
+            for root in roots {
+                let task_dir = root.join("task");
+                let prefix = prefix_for(root, prefixed);
+                for path in crate::core::task::all_task_files_including_done(&task_dir) {
+                    let migrated = fs::read_to_string(&path)
                         .map_err(|error| error.to_string())
-                });
-            match migrated {
-                Ok(Some(content)) => match fs::write(&path, content) {
-                    Ok(()) => fixed.push(format!(
-                        "{}: migrated refs to source and requirement lists",
-                        path.display()
-                    )),
-                    Err(error) => unfixable.push(format!("{}: {error}", path.display())),
-                },
-                Ok(None) => {}
-                Err(error) => unfixable.push(format!("{}: {error}", path.display())),
-            }
-        }
-    }
-
-    if issue_dir.is_dir() {
-        if let Ok(entries) = fs::read_dir(&issue_dir) {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().to_string();
-                if name.ends_with(".md")
-                    && (name.starts_with("issue_") || name.starts_with("closed_issue_"))
-                {
-                    let (f, u) = fix_issue_file(&entry.path());
-                    fixed.extend(f);
-                    unfixable.extend(u);
-                }
-            }
-        }
-    }
-
-    // Fix task files
-    if task_dir.is_dir() {
-        if let Ok(entries) = fs::read_dir(&task_dir) {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().to_string();
-                if name.ends_with(".md")
-                    && (name.starts_with("task_") || name.starts_with("done_task_"))
-                {
-                    let (f, u) = fix_task_file(&entry.path());
-                    fixed.extend(f);
-                    unfixable.extend(u);
-                }
-            }
-        }
-    }
-
-    // Fix task global sequence conflicts: renumber by file date
-    if let Ok(result) =
-        crate::core::renumber::renumber(&task_dir, crate::core::item_id::ItemKind::Task)
-    {
-        if result.changed > 0 {
-            fixed.push(format!(
-                "task global sequence renumbering: fixed {} items",
-                result.changed
-            ));
-        }
-    }
-
-    // Fix issue global sequence conflicts: renumber by file date
-    if let Ok(result) =
-        crate::core::renumber::renumber(&issue_dir, crate::core::item_id::ItemKind::Issue)
-    {
-        if result.changed > 0 {
-            fixed.push(format!(
-                "issue global sequence renumbering: fixed {} items",
-                result.changed
-            ));
-        }
-    }
-
-    // Cross-version migration runs only with --global, so every branch is
-    // adapted together.
-    if global {
-        // Fix legacy `files.test` layout in task files
-        if task_dir.is_dir() {
-            if let Ok(entries) = fs::read_dir(&task_dir) {
-                for entry in entries.flatten() {
-                    let name = entry.file_name().to_string_lossy().to_string();
-                    if !name.ends_with(".md")
-                        || !(name.starts_with("task_") || name.starts_with("done_task_"))
-                    {
-                        continue;
-                    }
-                    let Ok(content) = fs::read_to_string(entry.path()) else {
-                        continue;
-                    };
-                    let Some(migrated) = crate::core::task::migrate_legacy_test_scope(&content)
-                    else {
-                        continue;
-                    };
-                    match fs::write(entry.path(), &migrated) {
-                        Ok(()) => fixed.push(format!(
-                            "{}: moved tests from files to a top-level test list",
-                            name
-                        )),
-                        Err(error) => unfixable.push(format!("{}: write failed - {}", name, error)),
+                        .and_then(|content| {
+                            crate::core::task_refs::migrate_task_content(&content)
+                                .map_err(|error| error.to_string())
+                        });
+                    match migrated {
+                        Ok(Some(content)) => match fs::write(&path, content) {
+                            Ok(()) => fixed.push(format!(
+                                "{}{}: migrated refs to source and requirement lists",
+                                prefix,
+                                path.display()
+                            )),
+                            Err(error) => {
+                                return (
+                                    fixed,
+                                    unfixable,
+                                    Some(format!("write {} failed: {error}", path.display())),
+                                );
+                            }
+                        },
+                        Ok(None) => {}
+                        Err(error) => {
+                            unfixable.push(format!("{}{}: {error}", prefix, path.display()))
+                        }
                     }
                 }
             }
         }
-
-        // Rename the legacy archive `files_test` column to `test`
-        let archive_base = crate::core::archive_db::archive_base();
-        if archive_base.join("archive.db").exists() {
-            match crate::core::archive_db::open_or_create(&archive_base)
-                .and_then(|conn| crate::core::archive_db::migrate_refs(&conn))
-            {
-                Ok(count) if count > 0 => {
-                    fixed.push(format!("archive.db: migrated refs for {count} tasks"))
+        "fix issue files" => {
+            for root in roots {
+                let prefix = prefix_for(root, prefixed);
+                let issue_dir = root.join("issue");
+                if !issue_dir.is_dir() {
+                    continue;
                 }
-                Ok(_) => {}
-                Err(error) => {
-                    unfixable.push(format!("archive.db: refs migration failed - {error}"))
+                if let Ok(entries) = fs::read_dir(&issue_dir) {
+                    for entry in entries.flatten() {
+                        let name = entry.file_name().to_string_lossy().to_string();
+                        if name.ends_with(".md")
+                            && (name.starts_with("issue_") || name.starts_with("closed_issue_"))
+                        {
+                            let (f, u) = fix_issue_file(&entry.path());
+                            fixed.extend(f.into_iter().map(|msg| format!("{prefix}{msg}")));
+                            unfixable.extend(u.into_iter().map(|msg| format!("{prefix}{msg}")));
+                        }
+                    }
                 }
-            }
-            match crate::core::archive_db::open_or_create(&archive_base)
-                .and_then(|conn| crate::core::archive_db::migrate_test_column(&conn))
-            {
-                Ok(true) => fixed.push("archive.db: renamed files_test column to test".to_string()),
-                Ok(false) => {}
-                Err(error) => unfixable.push(format!("archive.db: migration failed - {}", error)),
-            }
-
-            match crate::core::archive_db::open_or_create(&archive_base)
-                .and_then(|conn| crate::core::archive_db::migrate_source_file_names(&conn))
-            {
-                Ok(count) if count > 0 => fixed.push(format!(
-                    "archive.db: normalized {} source_file value(s) to per-day names",
-                    count
-                )),
-                Ok(_) => {}
-                Err(error) => unfixable.push(format!(
-                    "archive.db: source_file migration failed - {}",
-                    error
-                )),
             }
         }
+        "fix task files" => {
+            for root in roots {
+                let prefix = prefix_for(root, prefixed);
+                let task_dir = root.join("task");
+                if !task_dir.is_dir() {
+                    continue;
+                }
+                if let Ok(entries) = fs::read_dir(&task_dir) {
+                    for entry in entries.flatten() {
+                        let name = entry.file_name().to_string_lossy().to_string();
+                        if name.ends_with(".md")
+                            && (name.starts_with("task_") || name.starts_with("done_task_"))
+                        {
+                            let (f, u) = fix_task_file(&entry.path());
+                            fixed.extend(f.into_iter().map(|msg| format!("{prefix}{msg}")));
+                            unfixable.extend(u.into_iter().map(|msg| format!("{prefix}{msg}")));
+                        }
+                    }
+                }
+            }
+        }
+        "renumber tasks" => {
+            for root in roots {
+                let prefix = prefix_for(root, prefixed);
+                match crate::core::renumber::renumber(
+                    &root.join("task"),
+                    crate::core::item_id::ItemKind::Task,
+                ) {
+                    Ok(result) => {
+                        if result.changed > 0 {
+                            fixed.push(format!(
+                                "{prefix}task global sequence renumbering: fixed {} items",
+                                result.changed
+                            ));
+                        }
+                    }
+                    Err(error) => {
+                        return (
+                            fixed,
+                            unfixable,
+                            Some(format!("task renumbering failed: {error}")),
+                        );
+                    }
+                }
+            }
+        }
+        "renumber issues" => {
+            for root in roots {
+                let prefix = prefix_for(root, prefixed);
+                match crate::core::renumber::renumber(
+                    &root.join("issue"),
+                    crate::core::item_id::ItemKind::Issue,
+                ) {
+                    Ok(result) => {
+                        if result.changed > 0 {
+                            fixed.push(format!(
+                                "{prefix}issue global sequence renumbering: fixed {} items",
+                                result.changed
+                            ));
+                        }
+                    }
+                    Err(error) => {
+                        return (
+                            fixed,
+                            unfixable,
+                            Some(format!("issue renumbering failed: {error}")),
+                        );
+                    }
+                }
+            }
+        }
+        "move tests from files to a top-level test list" => {
+            for root in roots {
+                let prefix = prefix_for(root, prefixed);
+                let task_dir = root.join("task");
+                if !task_dir.is_dir() {
+                    continue;
+                }
+                if let Ok(entries) = fs::read_dir(&task_dir) {
+                    for entry in entries.flatten() {
+                        let name = entry.file_name().to_string_lossy().to_string();
+                        if !name.ends_with(".md")
+                            || !(name.starts_with("task_") || name.starts_with("done_task_"))
+                        {
+                            continue;
+                        }
+                        let Ok(content) = fs::read_to_string(entry.path()) else {
+                            continue;
+                        };
+                        let Some(migrated) = crate::core::task::migrate_legacy_test_scope(&content)
+                        else {
+                            continue;
+                        };
+                        match fs::write(entry.path(), &migrated) {
+                            Ok(()) => fixed.push(format!(
+                                "{prefix}{}: moved tests from files to a top-level test list",
+                                name
+                            )),
+                            Err(error) => {
+                                return (
+                                    fixed,
+                                    unfixable,
+                                    Some(format!(
+                                        "write {} failed: {error}",
+                                        entry.path().display()
+                                    )),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        "archive.db refs migration" => match archive_step(|conn| {
+            crate::core::archive_db::migrate_refs(conn).map(|(count, skipped)| {
+                unfixable.extend(skipped);
+                (count > 0).then(|| format!("archive.db: migrated refs for {count} tasks"))
+            })
+        }) {
+            (Some(message), _) => return (fixed, unfixable, Some(message)),
+            (None, Some(note)) => fixed.push(note),
+            (None, None) => {}
+        },
+        "archive.db files_test column rename" => match archive_step(|conn| {
+            crate::core::archive_db::migrate_test_column(conn).map(|renamed| {
+                renamed.then(|| "archive.db: renamed files_test column to test".to_string())
+            })
+        }) {
+            (Some(message), _) => return (fixed, unfixable, Some(message)),
+            (None, Some(note)) => fixed.push(note),
+            (None, None) => {}
+        },
+        "archive.db source_file normalization" => match archive_step(|conn| {
+            crate::core::archive_db::migrate_source_file_names(conn).map(|count| {
+                (count > 0).then(|| {
+                    format!("archive.db: normalized {count} source_file value(s) to per-day names")
+                })
+            })
+        }) {
+            (Some(message), _) => return (fixed, unfixable, Some(message)),
+            (None, Some(note)) => fixed.push(note),
+            (None, None) => {}
+        },
+        _ => {}
     }
 
-    (fixed, unfixable)
+    (fixed, unfixable, None)
+}
+
+/// Run one archive migration step. Archive functions manage their own
+/// transactions (`migrate_refs` and `migrate_source_file_names` commit
+/// atomically; `migrate_test_column` is a single ALTER statement, which
+/// SQLite applies atomically on its own). A failure therefore leaves the
+/// database at its pre-step state without an outer transaction here.
+/// Returns (failure, note): `failure` is `Some` when the step must roll
+/// back, `note` carries the fixed-list message on success.
+fn archive_step<F>(migrate: F) -> (Option<String>, Option<String>)
+where
+    F: FnOnce(&rusqlite::Connection) -> Result<Option<String>, DowError>,
+{
+    let archive_base = crate::core::archive_db::archive_base();
+    if !archive_base.join("archive.db").exists() {
+        return (None, None);
+    }
+    let conn = match crate::core::archive_db::open_or_create(&archive_base) {
+        Ok(conn) => conn,
+        Err(error) => return (Some(format!("archive.db: open failed - {error}")), None),
+    };
+    match migrate(&conn) {
+        Ok(note) => (None, note),
+        Err(error) => (
+            Some(format!("archive.db: migration failed - {error}")),
+            None,
+        ),
+    }
 }
 
 /// Fix a single issue file, returns (fixed, unfixable)
@@ -1455,14 +1768,11 @@ fn filename_source_marker(name: &str) -> Option<String> {
 /// `source:` value, both optional. Legal values come from the issue spec.
 fn resolve_issue_type(filename: Option<&str>, content: &str) -> String {
     let legal = crate::core::reference_spec::issue_types();
-    let filename_source =
-        filename.and_then(filename_source_marker).map(|m| m.to_string());
+    let filename_source = filename
+        .and_then(filename_source_marker)
+        .map(|m| m.to_string());
     let frontmatter_source = extract_frontmatter_source(content);
-    let is_legal = |value: &Option<String>| {
-        value
-            .as_deref()
-            .is_some_and(|v| legal.contains(&v))
-    };
+    let is_legal = |value: &Option<String>| value.as_deref().is_some_and(|v| legal.contains(&v));
     match (is_legal(&filename_source), is_legal(&frontmatter_source)) {
         (true, true) => match (&filename_source, &frontmatter_source) {
             (Some(f), Some(fm)) if f == fm => f.clone(),
@@ -1476,7 +1786,8 @@ fn resolve_issue_type(filename: Option<&str>, content: &str) -> String {
     }
 }
 
-fn extract_frontmatter_source(content: &str) -> Option<String> {    let mut in_frontmatter = false;
+fn extract_frontmatter_source(content: &str) -> Option<String> {
+    let mut in_frontmatter = false;
     for line in content.lines() {
         if line.trim() == "---" {
             if in_frontmatter {

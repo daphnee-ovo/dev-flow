@@ -136,7 +136,10 @@ fn doctor_fix_migrates_legacy_files_test_to_top_level_block() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|item| item.as_str().unwrap().contains("cross-version migration is pending")),
+            .any(|item| item
+                .as_str()
+                .unwrap()
+                .contains("cross-version migration is pending")),
         "errors: {:?}",
         plain_result["errors"]
     );
@@ -372,7 +375,10 @@ fn doctor_fix_blocked_by_pending_migration_names_the_culprit() {
         .collect();
     assert_eq!(errors.len(), 1);
     let message = &errors[0];
-    assert!(message.contains("cross-version migration is pending"), "{message}");
+    assert!(
+        message.contains("cross-version migration is pending"),
+        "{message}"
+    );
     assert!(message.contains("top-level test list"), "{message}");
     assert!(message.contains("dow doctor --fix --global"), "{message}");
     assert!(message.contains("dow doctor --fix --force"), "{message}");
@@ -396,10 +402,7 @@ fn doctor_fix_passes_when_no_migration_is_pending() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|item| item
-                .as_str()
-                .unwrap()
-                .contains("cross-version migration")),
+            .any(|item| item.as_str().unwrap().contains("cross-version migration")),
         "errors: {:?}",
         result["errors"]
     );
@@ -415,14 +418,10 @@ fn doctor_fix_alias_is_blocked_the_same_way() {
     assert_eq!(output.status.code(), Some(2));
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert!(
-        result["errors"]
-            .as_array()
+        result["errors"].as_array().unwrap().iter().any(|item| item
+            .as_str()
             .unwrap()
-            .iter()
-            .any(|item| item
-                .as_str()
-                .unwrap()
-                .contains("cross-version migration is pending")),
+            .contains("cross-version migration is pending")),
         "errors: {:?}",
         result["errors"]
     );
@@ -438,7 +437,10 @@ fn doctor_fix_blocked_by_legacy_archive_column() {
     assert_eq!(output.status.code(), Some(2));
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let message = result["errors"][0].as_str().unwrap().to_string();
-    assert!(message.contains("cross-version migration is pending"), "{message}");
+    assert!(
+        message.contains("cross-version migration is pending"),
+        "{message}"
+    );
     assert!(message.contains("legacy files_test column"), "{message}");
 
     // `dow fix` is blocked by the same pending migration.
@@ -476,4 +478,49 @@ fn doctor_fix_blocked_by_legacy_refs_in_task_file() {
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let message = result["errors"][0].as_str().unwrap().to_string();
     assert!(message.contains("legacy refs"), "{message}");
+}
+
+#[test]
+fn doctor_fix_rolls_back_a_failed_merge_step_and_keeps_earlier_steps() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_project(dir.path());
+    // Current-layout task that step "fix task files" would not touch; a
+    // legacy per-batch issue file makes the merge step run. The merged
+    // per-day file is made unwritable so the merge fails mechanically.
+    write_current_task(&doc);
+    fs::write(
+        doc.join("issue/issue_2026-07-12_1.md"),
+        "---\nsource: bug\nnums: 1\n---\n\n- [ ] ISSUE-I001: legacy batch\n  - severity: P1\n  - location: src/a.rs:1\n  - desc: legacy\n  - reproduce: run\n  - fix: none\n",
+    )
+    .unwrap();
+    let per_day = doc.join("issue/issue_2026-07-12.md");
+    fs::write(&per_day, "").unwrap();
+    let mut perms = fs::metadata(&per_day).unwrap().permissions();
+    use std::os::unix::fs::PermissionsExt;
+    perms.set_mode(0o444);
+    fs::set_permissions(&per_day, perms).unwrap();
+
+    let output = run_dow(dir.path(), &["doctor", "--fix", "--global"]);
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let errors: Vec<String> = result["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|value| value.as_str().map(str::to_string))
+        .collect();
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("fix step") && error.contains("rolled back")),
+        "errors: {errors:?}"
+    );
+
+    // The failed merge left no half-merged state: the legacy file survives
+    // untouched and the per-day file keeps its pre-run content.
+    let legacy = fs::read_to_string(doc.join("issue/issue_2026-07-12_1.md")).unwrap();
+    assert!(legacy.contains("ISSUE-I001"));
+    assert_eq!(fs::read_to_string(&per_day).unwrap(), "");
+    let mut perms = fs::metadata(&per_day).unwrap().permissions();
+    perms.set_mode(0o644);
+    fs::set_permissions(&per_day, perms).unwrap();
 }

@@ -310,38 +310,43 @@ pub fn migrate_test_column(conn: &Connection) -> Result<bool, DowError> {
 /// `done_task_<date>_<seq>.md` → `task_<date>.md`. Returns the number of rows
 /// updated.
 pub fn migrate_source_file_names(conn: &Connection) -> Result<u32, DowError> {
-    let mut changed = 0u32;
-    for (table, prefix) in [("tasks", "task"), ("issues", "issue")] {
-        let mut stmt = conn
-            .prepare(&format!("SELECT DISTINCT source_file FROM {}", table))
-            .map_err(|e| DowError::new(e.to_string(), 1))?;
-        let files: Vec<String> = stmt
-            .query_map([], |row| row.get(0))
-            .map_err(|e| DowError::new(e.to_string(), 1))?
-            .filter_map(|row| row.ok())
-            .collect();
-        drop(stmt);
-
-        for file in files {
-            let Some(normalized) = normalize_source_file_name(&file, prefix) else {
-                continue;
+    let migrate = || -> Result<u32, Box<dyn std::error::Error>> {
+        let transaction = conn.unchecked_transaction()?;
+        let mut changed = 0u32;
+        for (table, prefix) in [("tasks", "task"), ("issues", "issue")] {
+            let files: Vec<String> = {
+                let mut stmt =
+                    transaction.prepare(&format!("SELECT DISTINCT source_file FROM {}", table))?;
+                let files = stmt
+                    .query_map([], |row| row.get(0))
+                    .map_err(|e| DowError::new(e.to_string(), 1))?
+                    .filter_map(|row| row.ok())
+                    .collect();
+                files
             };
-            if normalized == file {
-                continue;
+            for file in files {
+                let Some(normalized) = normalize_source_file_name(&file, prefix) else {
+                    continue;
+                };
+                if normalized == file {
+                    continue;
+                }
+                let rows = transaction
+                    .execute(
+                        &format!(
+                            "UPDATE {} SET source_file = ?1 WHERE source_file = ?2",
+                            table
+                        ),
+                        params![normalized, file],
+                    )
+                    .map_err(|e| DowError::new(e.to_string(), 1))?;
+                changed += rows as u32;
             }
-            let rows = conn
-                .execute(
-                    &format!(
-                        "UPDATE {} SET source_file = ?1 WHERE source_file = ?2",
-                        table
-                    ),
-                    params![normalized, file],
-                )
-                .map_err(|e| DowError::new(e.to_string(), 1))?;
-            changed += rows as u32;
         }
-    }
-    Ok(changed)
+        transaction.commit()?;
+        Ok(changed)
+    };
+    migrate().map_err(|error| DowError::new(error.to_string(), 1))
 }
 
 fn normalize_source_file_name(name: &str, prefix: &str) -> Option<String> {
@@ -382,8 +387,12 @@ pub fn has_legacy_source_file(_conn: &Connection, name: &str, prefix: &str) -> b
 /// Convert archived source strings only through doctor --fix --global.
 /// Archived tasks are done by definition, so rows missing refs get the
 /// `["user-request"]` default instead of an error.
-pub fn migrate_refs(conn: &Connection) -> Result<u32, DowError> {
-    let migrate = || -> Result<u32, Box<dyn std::error::Error>> {
+/// Migrate archived `refs` values to JSON string lists. Rows whose refs
+/// value cannot be interpreted are skipped and reported in the second
+/// return value: they are a data-level problem for manual repair, not a
+/// mechanical failure, and must not block the rest of the migration.
+pub fn migrate_refs(conn: &Connection) -> Result<(u32, Vec<String>), DowError> {
+    let migrate = || -> Result<(u32, Vec<String>), Box<dyn std::error::Error>> {
         let transaction = conn.unchecked_transaction()?;
         let rows = {
             let mut statement = transaction.prepare("SELECT id, refs FROM tasks")?;
@@ -393,10 +402,18 @@ pub fn migrate_refs(conn: &Connection) -> Result<u32, DowError> {
             rows.collect::<Result<Vec<_>, _>>()?
         };
         let mut count = 0;
+        let mut skipped = Vec::new();
         for (id, raw) in rows {
             let refs = match &raw {
-                Some(raw) => super::task_refs::migrate(raw)
-                    .map_err(|error| DowError::new(format!("archived task {id}: {error}"), 2))?,
+                Some(raw) => match super::task_refs::migrate(raw) {
+                    Ok(refs) => refs,
+                    Err(error) => {
+                        skipped.push(format!(
+                            "archive.db task {id}: refs not migrated ({error}); fix the value by hand"
+                        ));
+                        continue;
+                    }
+                },
                 None => vec!["user-request".to_string()],
             };
             let encoded = serde_json::to_string(&refs)?;
@@ -409,7 +426,7 @@ pub fn migrate_refs(conn: &Connection) -> Result<u32, DowError> {
             }
         }
         transaction.commit()?;
-        Ok(count)
+        Ok((count, skipped))
     };
     migrate().map_err(|error| DowError::new(error.to_string(), 2))
 }
