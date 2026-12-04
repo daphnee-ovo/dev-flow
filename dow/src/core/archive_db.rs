@@ -380,6 +380,8 @@ pub fn has_legacy_source_file(_conn: &Connection, name: &str, prefix: &str) -> b
 }
 
 /// Convert archived source strings only through doctor --fix --global.
+/// Archived tasks are done by definition, so rows missing refs get the
+/// `["user-request"]` default instead of an error.
 pub fn migrate_refs(conn: &Connection) -> Result<u32, DowError> {
     let migrate = || -> Result<u32, Box<dyn std::error::Error>> {
         let transaction = conn.unchecked_transaction()?;
@@ -392,11 +394,13 @@ pub fn migrate_refs(conn: &Connection) -> Result<u32, DowError> {
         };
         let mut count = 0;
         for (id, raw) in rows {
-            let raw = raw.ok_or_else(|| DowError::new(format!("archived task {id}: missing refs; supply its actual source or requirements"), 2))?;
-            let refs = super::task_refs::migrate(&raw)
-                .map_err(|error| DowError::new(format!("archived task {id}: {error}"), 2))?;
+            let refs = match &raw {
+                Some(raw) => super::task_refs::migrate(raw)
+                    .map_err(|error| DowError::new(format!("archived task {id}: {error}"), 2))?,
+                None => vec!["user-request".to_string()],
+            };
             let encoded = serde_json::to_string(&refs)?;
-            if raw != encoded {
+            if raw.as_deref() != Some(encoded.as_str()) {
                 transaction.execute(
                     "UPDATE tasks SET refs = ?1 WHERE id = ?2",
                     params![encoded, id],

@@ -23,14 +23,20 @@ pub(crate) fn parse(raw: &str) -> Result<Vec<String>, DowError> {
     Ok(refs)
 }
 
-/// Used only by doctor --fix --global. Preserve prose as one entry and split
-/// the comma-separated SPEC identifiers understood by the old validator.
+/// Used only by doctor --fix --global. Preserve prose as one entry, split
+/// `;`-separated lists into entries, and split the comma-separated SPEC
+/// identifiers understood by the old validator.
 pub(crate) fn migrate(raw: &str) -> Result<Vec<String>, DowError> {
     let raw = raw.trim();
     if raw.starts_with('[') {
         return parse(raw);
     }
-    let refs = if raw.starts_with("SPEC-") {
+    let refs = if raw.contains(';') {
+        raw.split(';')
+            .map(|item| item.trim().to_owned())
+            .filter(|item| !item.is_empty())
+            .collect()
+    } else if raw.starts_with("SPEC-") {
         raw.split(',').map(|item| item.trim().to_owned()).collect()
     } else {
         vec![raw.to_owned()]
@@ -39,23 +45,33 @@ pub(crate) fn migrate(raw: &str) -> Result<Vec<String>, DowError> {
     Ok(refs)
 }
 
+/// Used only by doctor --fix --global. Done tasks missing refs get the
+/// `["user-request"]` default; open tasks are never touched — their refs
+/// must be supplied with `dow task update`.
 pub(crate) fn migrate_task_content(content: &str) -> Result<Option<String>, DowError> {
+    const DEFAULT_REFS: &str = "[\"user-request\"]";
     let mut result = String::new();
     let mut task = None;
+    let mut task_is_done = false;
     let mut has_refs = false;
     for line in content.lines() {
         if line.starts_with("- [") {
-            if let Some(title) = task {
+            if let Some(title) = task.take() {
                 if !has_refs {
-                    return Err(DowError::new(
-                        format!(
-                            "{title}: missing refs; supply the actual task source or requirements"
-                        ),
-                        2,
-                    ));
+                    if task_is_done {
+                        result.push_str(&format!("  - refs: {DEFAULT_REFS}\n"));
+                    } else {
+                        return Err(DowError::new(
+                            format!(
+                                "{title}: missing refs; supply the actual task source or requirements with `dow task update <ID> --refs '...'`"
+                            ),
+                            2,
+                        ));
+                    }
                 }
             }
             task = Some(line);
+            task_is_done = crate::core::item_id::is_done_line(line);
             has_refs = false;
         }
         if task.is_some() && line.starts_with("  - refs:") {
@@ -77,10 +93,16 @@ pub(crate) fn migrate_task_content(content: &str) -> Result<Option<String>, DowE
     }
     if let Some(title) = task {
         if !has_refs {
-            return Err(DowError::new(
-                format!("{title}: missing refs; supply the actual task source or requirements"),
-                2,
-            ));
+            if task_is_done {
+                result.push_str(&format!("  - refs: {DEFAULT_REFS}\n"));
+            } else {
+                return Err(DowError::new(
+                    format!(
+                        "{title}: missing refs; supply the actual task source or requirements with `dow task update <ID> --refs '...'`"
+                    ),
+                    2,
+                ));
+            }
         }
     }
     if !content.ends_with('\n') {

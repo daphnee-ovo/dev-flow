@@ -280,16 +280,83 @@ fn doctor_reports_missing_sources_without_inventing_a_basis() {
 }
 
 #[test]
-fn archive_source_migration_keeps_rows_atomic_when_a_source_is_missing() {
+fn archive_source_migration_defaults_missing_refs_for_done_rows() {
     let (dir, doc) = project();
     success(run(dir.path(), &["archive", "stats"], None));
     let db = rusqlite::Connection::open(doc.parent().unwrap().join("archive.db")).unwrap();
     db.execute_batch("INSERT INTO tasks (id, version, source_file, task_id, title, refs) VALUES (1, '0.1.0', 'task_2026-12-04.md', 'TASK-T001', 'Known source', 'User requested archived work'), (2, '0.1.0', 'task_2026-12-04.md', 'TASK-T002', 'Missing source', NULL);").unwrap();
-    let output = run(dir.path(), &["doctor", "--fix", "--global"], None);
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stdout).contains("missing refs"));
+    success(run(dir.path(), &["doctor", "--fix", "--global"], None));
     let source: String = db
         .query_row("SELECT refs FROM tasks WHERE id = 1", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(source, "User requested archived work");
+    assert_eq!(
+        serde_json::from_str::<Value>(&source).unwrap(),
+        json!(["User requested archived work"])
+    );
+    // Archived tasks are done by definition: a missing refs column no longer
+    // blocks the migration, it gets the documented default.
+    let defaulted: String = db
+        .query_row("SELECT refs FROM tasks WHERE id = 2", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&defaulted).unwrap(),
+        json!(["user-request"])
+    );
+}
+
+#[test]
+fn migration_splits_semicolon_separated_refs() {
+    let (dir, doc) = project();
+    fs::write(
+        doc.join("task/task_2026-12-04.md"),
+        "---\ntitle: TASK\nnums: 1\n---\n\n- [ ] TASK-T001: Split sources\n  - priority: P1\n  - refs: SPEC-AC-001; user-request\n  - done_when:\n      - split\n",
+    )
+    .unwrap();
+    fs::write(doc.join("SPEC.md"), "# SPEC\n## Goal\nTest\n## Acceptance\n- SPEC-AC-001: Valid\n## Test Plan\nRun tests\n").unwrap();
+    success(run(dir.path(), &["doctor", "--fix", "--global"], None));
+    let migrated = fs::read_to_string(doc.join("task/task_2026-12-04.md")).unwrap();
+    assert!(
+        migrated.contains("refs: [\"SPEC-AC-001\",\"user-request\"]"),
+        "{migrated}"
+    );
+}
+
+#[test]
+fn migration_defaults_missing_refs_only_for_done_tasks() {
+    let (dir, doc) = project();
+    let file = doc.join("task/task_2026-12-04.md");
+    fs::write(
+        &file,
+        "---\ntitle: TASK\nnums: 2\n---\n\n- [x] TASK-T001: Done without source\n  - priority: P1\n  - done_when:\n      - shipped\n\n- [ ] TASK-T002: Open without source\n  - priority: P1\n  - done_when:\n      - pending\n",
+    )
+    .unwrap();
+    let output = run(dir.path(), &["doctor", "--fix", "--global"], None);
+    assert!(!output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("dow task update"),
+        "{stdout}"
+    );
+    let after = fs::read_to_string(&file).unwrap();
+    // The open task blocks the migration: the file stays untouched, so the
+    // done task keeps no invented refs either.
+    assert!(
+        !after.contains("[\"user-request\"]"),
+        "{after}"
+    );
+
+    // Supplying the open task's refs unblocks the whole-file migration and
+    // the done task gets the default.
+    success(run(
+        dir.path(),
+        &["task", "update", "T002", "--refs", r#"["user-request"]"#],
+        None,
+    ));
+    success(run(dir.path(), &["doctor", "--fix", "--global"], None));
+    let after = fs::read_to_string(&file).unwrap();
+    assert!(after.contains("TASK-T001"), "{after}");
+    assert!(
+        after.contains("[\"user-request\"]"),
+        "{after}"
+    );
 }

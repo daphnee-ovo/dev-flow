@@ -98,9 +98,6 @@ Document validation rejects unknown SPEC codes and unavailable SPEC files,
 blocking validating commands such as `claim` and `iterate`. Plain-text entries
 do not require SPEC. Updates replace the whole list.
 
-Only `dow doctor --fix --global` migrates legacy sources. Supply missing or
-invalid sources explicitly with `dow task update`; migration does not invent them.
-
 ## Task File Format
 
 Get format via `dow task schema`. Create via `dow task create`.
