@@ -418,26 +418,24 @@ fn check_legacy_batch_files(doc_root: &Path, warnings: &mut Vec<String>) {
     }
 }
 
-/// Warn on a frontmatter `source:` line in issue/task files; only
+/// Warn on a frontmatter `source:` line in issue files; only
 /// `doctor --fix --global` converts it into per-item `type` fields.
 fn check_legacy_frontmatter_source(doc_root: &Path, warnings: &mut Vec<String>) {
-    for dir_name in ["issue", "task"] {
-        let dir = doc_root.join(dir_name);
-        if !dir.is_dir() {
-            continue;
-        }
-        if let Ok(entries) = fs::read_dir(&dir) {
-            for entry in entries.flatten() {
-                let name = entry.file_name().to_string_lossy().to_string();
-                if !name.ends_with(".md") {
-                    continue;
-                }
-                if let Ok(content) = fs::read_to_string(entry.path()) {
-                    if extract_frontmatter_source(&content).is_some() {
-                        warnings.push(format!(
-                            "{name}: frontmatter still uses the legacy `source:` field; run `dow doctor --fix --global` to migrate it to per-item `type`"
-                        ));
-                    }
+    let dir = doc_root.join("issue");
+    if !dir.is_dir() {
+        return;
+    }
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !name.ends_with(".md") {
+                continue;
+            }
+            if let Ok(content) = fs::read_to_string(entry.path()) {
+                if extract_frontmatter_source(&content).is_some() {
+                    warnings.push(format!(
+                        "{name}: frontmatter still uses the legacy `source:` field; run `dow doctor --fix --global` to migrate it to per-item `type`"
+                    ));
                 }
             }
         }
