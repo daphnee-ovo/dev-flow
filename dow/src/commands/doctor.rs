@@ -1298,12 +1298,16 @@ fn migrate_legacy_dir(
         for (name, mut content) in files {
             let is_target = name == target_name;
             if kind == ItemKind::Issue {
-                if let Some(source) = extract_frontmatter_source(&content) {
-                    content = strip_frontmatter_source(&content);
-                    content = insert_item_types(&content, &source).0;
+                // Resolve the issue type before touching the file: the
+                // frontmatter `source:` line is part of the decision, so the
+                // per-item type is inserted first and the line removed after.
+                let issue_type = resolve_issue_type(Some(&name), &content);
+                if extract_frontmatter_source(&content).is_some() {
+                    let with_types = insert_item_types(&content, &issue_type).0;
+                    content = strip_frontmatter_source(&with_types);
                     changed = true;
                 } else {
-                    let (with_types, inserted) = insert_item_types(&content, "other");
+                    let (with_types, inserted) = insert_item_types(&content, &issue_type);
                     if inserted > 0 {
                         content = with_types;
                         changed = true;
@@ -1432,8 +1436,49 @@ fn find_date_in_name(name: &str) -> Option<String> {
     None
 }
 
-fn extract_frontmatter_source(content: &str) -> Option<String> {
-    let mut in_frontmatter = false;
+/// The old source marker embedded in a per-batch filename, e.g. `test` in
+/// `issue_test_2026-06-20_1.md`. Plain batch names have no marker.
+fn filename_source_marker(name: &str) -> Option<String> {
+    let stem = name.trim_end_matches(".md");
+    let rest = stem
+        .strip_prefix("closed_issue_")
+        .or_else(|| stem.strip_prefix("issue_"))
+        .or_else(|| stem.strip_prefix("done_task_"))
+        .or_else(|| stem.strip_prefix("task_"))?;
+    // A leading date means a plain per-batch name: `issue_<date>_<seq>.md`.
+    if find_date_in_name(rest).is_some_and(|date| rest.starts_with(&date)) {
+        return None;
+    }
+    let marker = rest.split_once('_')?.0.to_string();
+    (!marker.is_empty()).then_some(marker)
+}
+
+/// Decide the issue `type` from the old filename marker and frontmatter
+/// `source:` value, both optional. Legal values come from the issue spec.
+fn resolve_issue_type(filename: Option<&str>, content: &str) -> String {
+    let legal = crate::core::reference_spec::issue_types();
+    let filename_source =
+        filename.and_then(filename_source_marker).map(|m| m.to_string());
+    let frontmatter_source = extract_frontmatter_source(content);
+    let is_legal = |value: &Option<String>| {
+        value
+            .as_deref()
+            .is_some_and(|v| legal.contains(&v))
+    };
+    match (is_legal(&filename_source), is_legal(&frontmatter_source)) {
+        (true, true) => match (&filename_source, &frontmatter_source) {
+            (Some(f), Some(fm)) if f == fm => f.clone(),
+            // Both legal but different: the file's own declaration wins.
+            (_, Some(fm)) => fm.clone(),
+            _ => filename_source.unwrap_or_else(|| "other".to_string()),
+        },
+        (true, false) => filename_source.unwrap(),
+        (false, true) => frontmatter_source.unwrap(),
+        (false, false) => "other".to_string(),
+    }
+}
+
+fn extract_frontmatter_source(content: &str) -> Option<String> {    let mut in_frontmatter = false;
     for line in content.lines() {
         if line.trim() == "---" {
             if in_frontmatter {

@@ -1387,3 +1387,120 @@ fn test_doctor_warns_on_legacy_batch_and_source_files() {
         "missing fix hint: {stdout}"
     );
 }
+
+/// Drive one legacy issue through `doctor --fix --global` and return the
+/// per-item `type:` line from the merged per-day file.
+fn migrate_and_get_type(filename: &str, body: &str, dir: &tempfile::TempDir) -> String {
+    let doc = dir.path().join(".dev-doc");
+    // setup_env writes STATUS under the git default branch name; discover it.
+    let branch = std::fs::read_dir(&doc)
+        .unwrap()
+        .flatten()
+        .find(|entry| entry.path().join("STATUS.yaml").exists())
+        .unwrap()
+        .path();
+    fs::write(branch.join("issue").join(filename), body).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_dow"))
+        .args(["doctor", "--fix", "--global"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "migration failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let merged = fs::read_dir(branch.join("issue"))
+        .unwrap()
+        .flatten()
+        .find(|entry| {
+            let name = entry.file_name().to_string_lossy().to_string();
+            name.starts_with("issue_") && !name.contains('_') || name == "issue_2026-06-20.md"
+        })
+        .map(|entry| entry.path())
+        .unwrap();
+    let content = fs::read_to_string(merged).unwrap();
+    content
+        .lines()
+        .find(|line| line.trim_start().starts_with("- type:"))
+        .unwrap()
+        .trim()
+        .to_string()
+}
+
+#[test]
+fn test_doctor_resolves_issue_type_from_filename_and_frontmatter() {
+    let item = "ISSUE-I001：legacy\n  - severity: P1\n  - location：a.rs:1\n  - description：d\n  - reproduce：r\n  - fix：\n";
+
+    // Both legal and equal -> that value.
+    let dir = tempfile::tempdir().unwrap();
+    setup_env(&dir.path());
+    assert_eq!(
+        migrate_and_get_type(
+            "issue_test_2026-06-20_1.md",
+            &format!("---\nsource: test\nnums: 1\n---\n\n- [ ] {item}"),
+            &dir
+        ),
+        "- type: test"
+    );
+
+    // Both legal but different -> frontmatter wins.
+    let dir = tempfile::tempdir().unwrap();
+    setup_env(&dir.path());
+    assert_eq!(
+        migrate_and_get_type(
+            "issue_test_2026-06-20_1.md",
+            &format!("---\nsource: audit\nnums: 1\n---\n\n- [ ] {item}"),
+            &dir
+        ),
+        "- type: audit"
+    );
+
+    // Filename marker illegal, frontmatter legal -> frontmatter.
+    let dir = tempfile::tempdir().unwrap();
+    setup_env(&dir.path());
+    assert_eq!(
+        migrate_and_get_type(
+            "issue_bogus_2026-06-20_1.md",
+            &format!("---\nsource: audit\nnums: 1\n---\n\n- [ ] {item}"),
+            &dir
+        ),
+        "- type: audit"
+    );
+
+    // Frontmatter illegal, filename marker legal -> filename marker.
+    let dir = tempfile::tempdir().unwrap();
+    setup_env(&dir.path());
+    assert_eq!(
+        migrate_and_get_type(
+            "issue_test_2026-06-20_1.md",
+            &format!("---\nsource: bogus\nnums: 1\n---\n\n- [ ] {item}"),
+            &dir
+        ),
+        "- type: test"
+    );
+
+    // Both illegal -> other.
+    let dir = tempfile::tempdir().unwrap();
+    setup_env(&dir.path());
+    assert_eq!(
+        migrate_and_get_type(
+            "issue_bogus_2026-06-20_1.md",
+            &format!("---\nsource: bogus\nnums: 1\n---\n\n- [ ] {item}"),
+            &dir
+        ),
+        "- type: other"
+    );
+
+    // No marker, no frontmatter source -> other.
+    let dir = tempfile::tempdir().unwrap();
+    setup_env(&dir.path());
+    assert_eq!(
+        migrate_and_get_type(
+            "issue_2026-06-20_1.md",
+            &format!("---\nnums: 1\n---\n\n- [ ] {item}"),
+            &dir
+        ),
+        "- type: other"
+    );
+}
