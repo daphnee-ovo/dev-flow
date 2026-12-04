@@ -34,6 +34,11 @@ impl FileSnapshot {
         Ok(Self { files })
     }
 
+    /// Borrow the original bytes for integrity checks without another read.
+    pub fn bytes(&self, path: &Path) -> Option<&[u8]> {
+        self.files.get(path).and_then(|bytes| bytes.as_deref())
+    }
+
     /// Restore only the declared targets; unrelated files are never enumerated.
     pub fn restore(&self) -> Vec<String> {
         let mut errors = Vec::new();

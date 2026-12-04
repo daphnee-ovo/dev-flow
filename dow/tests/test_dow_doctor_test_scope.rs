@@ -316,6 +316,88 @@ fn create_legacy_archive(dir: &Path) {
     .unwrap();
 }
 
+#[test]
+fn failed_archive_step_restores_bytes_after_schema_initialization() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_project(dir.path());
+    write_legacy_task(&doc);
+    create_legacy_archive(dir.path());
+    let path = dir.path().join(".dev-doc/archive.db");
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch("UPDATE tasks SET refs='user-request'; CREATE TRIGGER fail_refs BEFORE UPDATE OF refs ON tasks BEGIN SELECT RAISE(ABORT, 'forced refs failure'); END;").unwrap();
+    }
+    let before = fs::read(&path).unwrap();
+    let output = run_dow(dir.path(), &["doctor", "--fix", "--global", "-v"]);
+    assert_eq!(output.status.code(), Some(1));
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        result["errors"].to_string().contains("forced refs failure"),
+        "{result}"
+    );
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert!(result["fixed"]
+        .to_string()
+        .contains("moved tests from files"));
+    assert!(!result["fixed"].to_string().contains("archive.db"));
+    assert!(fs::read_to_string(doc.join("task/task_2026-07-12.md"))
+        .unwrap()
+        .contains("  - test:\n"));
+    assert!(!path.with_file_name("archive.db-journal").exists());
+    assert!(!path.with_file_name(".lock").exists());
+}
+
+#[test]
+fn late_archive_failure_preserves_earlier_committed_migrations() {
+    let dir = tempfile::tempdir().unwrap();
+    setup_project(dir.path());
+    create_legacy_archive(dir.path());
+    let path = dir.path().join(".dev-doc/archive.db");
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch("UPDATE tasks SET refs='user-request'; CREATE TRIGGER fail_source BEFORE UPDATE OF source_file ON tasks BEGIN SELECT RAISE(ABORT, 'forced source failure'); END;").unwrap();
+    }
+    let output = run_dow(dir.path(), &["doctor", "--fix", "--global", "-v"]);
+    assert_eq!(output.status.code(), Some(1));
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        result["errors"]
+            .to_string()
+            .contains("forced source failure"),
+        "{result}"
+    );
+    assert!(result["fixed"]
+        .to_string()
+        .contains("archive.db: migrated refs"));
+    assert!(result["fixed"].to_string().contains("renamed files_test"));
+    assert!(!result["fixed"].to_string().contains("normalized"));
+    let conn = rusqlite::Connection::open(path).unwrap();
+    let (refs, source): (String, String) = conn
+        .query_row("SELECT refs, source_file FROM tasks", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(refs, "[\"user-request\"]");
+    assert_eq!(source, "task_2026-07-01_1.md");
+    assert!(archive_columns(dir.path()).contains(&"test".to_string()));
+}
+
+#[test]
+fn archive_checks_and_migration_gate_leave_database_bytes_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    setup_project(dir.path());
+    create_legacy_archive(dir.path());
+    let path = dir.path().join(".dev-doc/archive.db");
+    let before = fs::read(&path).unwrap();
+    run_dow(dir.path(), &["doctor"]);
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(
+        run_dow(dir.path(), &["doctor", "--fix"]).status.code(),
+        Some(2)
+    );
+    assert_eq!(fs::read(&path).unwrap(), before);
+}
+
 fn archive_columns(dir: &Path) -> Vec<String> {
     let conn = rusqlite::Connection::open(dir.join(".dev-doc/archive.db")).unwrap();
     let mut stmt = conn.prepare("PRAGMA table_info(tasks)").unwrap();

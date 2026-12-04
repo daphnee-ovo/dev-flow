@@ -221,8 +221,13 @@ fn doctor_run(
         // A mechanically failed step was rolled back; report the failure and
         // what a human needs to inspect, then keep the re-validated state.
         if let Some(step_failure) = failure {
+            let rollback = if step_failure.restore_errors.is_empty() {
+                "was rolled back to the last successful step"
+            } else {
+                "could not be fully rolled back"
+            };
             let mut message = format!(
-                "fix step '{}' failed and was rolled back to the last successful step: {}",
+                "fix step '{}' failed and {rollback}: {}",
                 step_failure.step, step_failure.message
             );
             message.push_str("\n  later steps were skipped; earlier successful steps were kept");
@@ -1178,8 +1183,9 @@ fn run_auto_fix(
         }
 
         let mut changes = FileChanges::new();
+        let mut restore_errors = Vec::new();
         let (step_fixed, step_unfixable, mut failed) =
-            run_step(step, roots, prefixed, &mut changes);
+            run_step(step, roots, prefixed, &mut changes, &mut restore_errors);
         if failed.is_none() {
             failed = step_unfixable
                 .iter()
@@ -1210,9 +1216,9 @@ fn run_auto_fix(
             // earlier successful steps stay in `fixed`; data-level unfixable
             // items found by this step stay — they reflect real file content
             // that the rollback restores intact.
-            let restore_errors = snapshot
-                .map(|snapshot| snapshot.restore())
-                .unwrap_or_default();
+            if let Some(snapshot) = snapshot {
+                restore_errors.extend(snapshot.restore());
+            }
             return (
                 fixed,
                 unfixable,
@@ -1237,6 +1243,7 @@ fn run_step(
     roots: &[PathBuf],
     prefixed: bool,
     changes: &mut FileChanges,
+    restore_errors: &mut Vec<String>,
 ) -> (Vec<String>, Vec<String>, Option<String>) {
     let mut fixed = Vec::new();
     let mut unfixable = Vec::new();
@@ -1425,67 +1432,76 @@ fn run_step(
                 }
             }
         }
-        "archive.db refs migration" => match archive_step(|conn| {
-            crate::core::archive_db::migrate_refs(conn).map(|(count, skipped)| {
-                unfixable.extend(skipped);
-                (count > 0).then(|| format!("archive.db: migrated refs for {count} tasks"))
-            })
-        }) {
-            (Some(message), _) => return (fixed, unfixable, Some(message)),
-            (None, Some(note)) => fixed.push(note),
-            (None, None) => {}
-        },
-        "archive.db files_test column rename" => match archive_step(|conn| {
-            crate::core::archive_db::migrate_test_column(conn).map(|renamed| {
-                renamed.then(|| "archive.db: renamed files_test column to test".to_string())
-            })
-        }) {
-            (Some(message), _) => return (fixed, unfixable, Some(message)),
-            (None, Some(note)) => fixed.push(note),
-            (None, None) => {}
-        },
-        "archive.db source_file normalization" => match archive_step(|conn| {
-            crate::core::archive_db::migrate_source_file_names(conn).map(|count| {
-                (count > 0).then(|| {
-                    format!("archive.db: normalized {count} source_file value(s) to per-day names")
-                })
-            })
-        }) {
-            (Some(message), _) => return (fixed, unfixable, Some(message)),
-            (None, Some(note)) => fixed.push(note),
-            (None, None) => {}
-        },
+        "archive.db refs migration"
+        | "archive.db files_test column rename"
+        | "archive.db source_file normalization" => {
+            let (failure, note, recovery_errors) = archive_step(|conn| match step.name {
+                "archive.db refs migration" => {
+                    crate::core::archive_db::migrate_refs(conn).map(|(count, skipped)| {
+                        unfixable.extend(skipped);
+                        (count > 0).then(|| format!("archive.db: migrated refs for {count} tasks"))
+                    })
+                }
+                "archive.db files_test column rename" => {
+                    crate::core::archive_db::migrate_test_column(conn).map(|renamed| {
+                        renamed.then(|| "archive.db: renamed files_test column to test".to_string())
+                    })
+                }
+                _ => crate::core::archive_db::migrate_source_file_names(conn).map(|count| {
+                    (count > 0).then(|| {
+                        format!(
+                            "archive.db: normalized {count} source_file value(s) to per-day names"
+                        )
+                    })
+                }),
+            });
+            unfixable.extend(recovery_errors.iter().cloned());
+            restore_errors.extend(recovery_errors);
+            if let Some(message) = failure {
+                return (fixed, unfixable, Some(message));
+            }
+            if let Some(note) = note {
+                fixed.push(note);
+            }
+        }
         _ => {}
     }
 
     (fixed, unfixable, None)
 }
 
-/// Run one archive migration step. Archive functions manage their own
-/// transactions (`migrate_refs` and `migrate_source_file_names` commit
-/// atomically; `migrate_test_column` is a single ALTER statement, which
-/// SQLite applies atomically on its own). A failure therefore leaves the
-/// database at its pre-step state without an outer transaction here.
-/// Returns (failure, note): `failure` is `Some` when the step must roll
-/// back, `note` carries the fixed-list message on success.
-fn archive_step<F>(migrate: F) -> (Option<String>, Option<String>)
+/// Run one archive migration with transaction protection and a byte fallback.
+/// Backup precedes even opening/initializing the schema. Each step has its own
+/// checkpoint so a later failure preserves earlier successful DB migrations.
+/// Returns (failure, success note, recovery errors).
+fn archive_step<F>(migrate: F) -> (Option<String>, Option<String>, Vec<String>)
 where
     F: FnOnce(&rusqlite::Connection) -> Result<Option<String>, DowError>,
 {
     let archive_base = crate::core::archive_db::archive_base();
-    if !archive_base.join("archive.db").exists() {
-        return (None, None);
-    }
-    let conn = match crate::core::archive_db::open_or_create(&archive_base) {
-        Ok(conn) => conn,
-        Err(error) => return (Some(format!("archive.db: open failed - {error}")), None),
-    };
-    match migrate(&conn) {
-        Ok(note) => (None, note),
-        Err(error) => (
-            Some(format!("archive.db: migration failed - {error}")),
-            None,
-        ),
+    let backup =
+        match crate::core::archive_backup::ArchiveBackup::take(&archive_base.join("archive.db")) {
+            Ok(Some(backup)) => backup,
+            Ok(None) => return (None, None, Vec::new()),
+            Err(error) => return (Some(error), None, Vec::new()),
+        };
+    let result = crate::core::archive_db::open_or_create(&archive_base).and_then(|conn| {
+        let result = migrate(&conn);
+        // All statements/transactions and the connection must be closed before
+        // hashing or restoring the single-file DELETE-journal database.
+        drop(conn);
+        result
+    });
+    match result {
+        Ok(note) => (None, note, Vec::new()),
+        Err(error) => {
+            let recovery_errors = backup.restore_if_changed().err().into_iter().collect();
+            (
+                Some(format!("archive.db: migration failed - {error}")),
+                None,
+                recovery_errors,
+            )
+        }
     }
 }
 
