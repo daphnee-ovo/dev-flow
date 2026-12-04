@@ -370,6 +370,15 @@ fn normalize_source_file_name(name: &str, prefix: &str) -> Option<String> {
     None
 }
 
+/// Whether an archived `source_file` value is still per-batch instead of
+/// per-day. Read-only probe used by doctor's --fix gate.
+pub fn has_legacy_source_file(_conn: &Connection, name: &str, prefix: &str) -> bool {
+    matches!(
+        normalize_source_file_name(name, prefix),
+        Some(normalized) if normalized != name
+    )
+}
+
 /// Convert archived source strings only through doctor --fix --global.
 pub fn migrate_refs(conn: &Connection) -> Result<u32, DowError> {
     let migrate = || -> Result<u32, Box<dyn std::error::Error>> {

@@ -132,6 +132,7 @@ fn dispatch(command: Commands, human: bool) -> Result<i32, error::DowError> {
             cli::DoctorArgs {
                 fix: true,
                 global: false,
+                force: false,
                 verbose: false,
             },
             human,

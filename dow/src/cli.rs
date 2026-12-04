@@ -443,6 +443,11 @@ pub struct DoctorArgs {
     #[arg(long)]
     pub global: bool,
 
+    /// With --fix: run normal fixes even though cross-version migration is
+    /// pending (those still require --fix --global)
+    #[arg(long)]
+    pub force: bool,
+
     /// Show per-file auto-fix details
     #[arg(short = 'v', long)]
     pub verbose: bool,

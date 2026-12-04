@@ -46,6 +46,37 @@ pub fn run(args: DoctorArgs, human: bool) -> Result<i32, DowError> {
     let roots = doc_roots(&doc_root_path, args.global);
     let prefixed = roots.len() > 1;
 
+    // A plain --fix must not rewrite anything while cross-version migration
+    // is pending: normal fixes are safe only after the data reaches the
+    // current layout, or when the user explicitly opts out with --force.
+    // This runs before every check so a blocked run stays read-only.
+    if args.fix && !args.global && !args.force {
+        let pending = pending_cross_version_migrations(&doc_root_path);
+        if !pending.is_empty() {
+            let mut message = String::from(
+                "[dow doctor] cross-version migration is pending — fixes are blocked to keep all branches consistent",
+            );
+            for item in &pending {
+                message.push_str(&format!("\n  - {item}"));
+            }
+            message.push_str(
+                "\n  run `dow doctor --fix --global` to migrate and fix, or `dow doctor --fix --force` to run only normal fixes",
+            );
+            if human {
+                eprintln!("{message}");
+            } else {
+                let result = serde_json::json!({
+                    "pass": false,
+                    "errors": [message],
+                    "warnings": [],
+                    "ok": [],
+                });
+                output::print_json(&result);
+            }
+            return Ok(2);
+        }
+    }
+
     let mut errors: Vec<String> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
     let mut ok: Vec<String> = Vec::new();
@@ -100,6 +131,19 @@ pub fn run(args: DoctorArgs, human: bool) -> Result<i32, DowError> {
         }
         check_legacy_doc_dir(&mut warnings);
         check_archive_test_column(&mut warnings);
+
+        if args.force && !args.global {
+            let pending = pending_cross_version_migrations(&doc_root_path);
+            if !pending.is_empty() {
+                let mut message = String::from(
+                    "cross-version migration still pending (skipped by --force); run `dow doctor --fix --global` to migrate:",
+                );
+                for item in &pending {
+                    message.push_str(&format!("\n  - {item}"));
+                }
+                warnings.push(message);
+            }
+        }
 
         // Add unfixable items
         for u in unfixable {
@@ -652,6 +696,175 @@ fn check_legacy_doc_dir(warnings: &mut Vec<String>) {
 // ══════════════════════════════════════════════════════════════════════════════
 // Fix logic (from fix.rs)
 // ══════════════════════════════════════════════════════════════════════════════
+
+/// Read-only probe for the cross-version migrations that `--fix --global`
+/// performs. Each returned line names one pending migration; an empty list
+/// lets a plain --fix run normally.
+fn pending_cross_version_migrations(doc_root: &Path) -> Vec<String> {
+    let mut pending = Vec::new();
+    let mut refs_tasks = 0usize;
+    let mut legacy_batches = 0usize;
+    let mut legacy_tests = 0usize;
+
+    // Migrations cover every branch, not just the current one.
+    let mut roots: Vec<PathBuf> = match fs::read_dir(doc_root) {
+        Ok(entries) => entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir() && path.join("STATUS.yaml").exists())
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    roots.sort();
+    if !roots.iter().any(|path| path == doc_root) && doc_root.join("STATUS.yaml").exists() {
+        roots.push(doc_root.to_path_buf());
+    }
+
+    for root in &roots {
+        let task_dir = root.join("task");
+        let issue_dir = root.join("issue");
+
+        if task_dir.is_dir() {
+            if let Ok(entries) = fs::read_dir(&task_dir) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if !name.ends_with(".md")
+                        || !(name.starts_with("task_") || name.starts_with("done_task_"))
+                    {
+                        continue;
+                    }
+                    let Ok(content) = fs::read_to_string(entry.path()) else {
+                        continue;
+                    };
+                    if crate::core::task_refs::migrate_task_content(&content)
+                        .map(|m| m.is_some())
+                        .unwrap_or(true)
+                    {
+                        refs_tasks += 1;
+                    }
+                    if crate::core::task::has_legacy_test_scope(&content) {
+                        legacy_tests += 1;
+                    }
+                    if legacy_batch_name(&name).is_some() {
+                        legacy_batches += 1;
+                    }
+                }
+            }
+        }
+        if issue_dir.is_dir() {
+            if let Ok(entries) = fs::read_dir(&issue_dir) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if !name.ends_with(".md") {
+                        continue;
+                    }
+                    let rest = name
+                        .strip_prefix("closed_issue_")
+                        .or_else(|| name.strip_prefix("issue_"))
+                        .unwrap_or("");
+                    if find_date_in_name(rest.trim_end_matches(".md")).is_none() {
+                        continue;
+                    }
+                    if legacy_batch_name(&name).is_some() {
+                        legacy_batches += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    if legacy_batches > 0 {
+        pending.push(format!(
+            "{legacy_batches} legacy per-batch task/issue file(s) to merge into per-day files"
+        ));
+    }
+    if refs_tasks > 0 {
+        pending.push(format!(
+            "{refs_tasks} task file(s) with legacy refs to migrate to JSON string lists"
+        ));
+    }
+    if legacy_tests > 0 {
+        pending.push(format!(
+            "{legacy_tests} task file(s) with tests declared under files to move to a top-level test list"
+        ));
+    }
+
+    let archive = crate::core::archive_db::archive_base().join("archive.db");
+    if archive.exists() {
+        if let Ok(conn) =
+            crate::core::archive_db::open_or_create(&crate::core::archive_db::archive_base())
+        {
+            if crate::core::archive_db::has_legacy_test_column(&conn) {
+                pending.push(
+                    "archive.db: tasks table still uses the legacy files_test column".to_string(),
+                );
+            }
+            if has_legacy_archive_refs(&conn) {
+                pending.push("archive.db: archived refs to migrate to JSON string lists".to_string());
+            }
+            if has_legacy_archive_source_file(&conn) {
+                pending.push(
+                    "archive.db: source_file values to normalize to per-day names".to_string(),
+                );
+            }
+        }
+    }
+
+    pending
+}
+/// A per-batch filename carries more than a date after the item prefix.
+fn legacy_batch_name(name: &str) -> Option<String> {
+    let rest = name
+        .trim_end_matches(".md")
+        .strip_prefix("done_task_")
+        .or_else(|| name.trim_end_matches(".md").strip_prefix("task_"))
+        .or_else(|| name.trim_end_matches(".md").strip_prefix("closed_issue_"))
+        .or_else(|| name.trim_end_matches(".md").strip_prefix("issue_"))?;
+    let date = find_date_in_name(rest)?;
+    let tail = rest.strip_prefix(&date)?.trim_start_matches('_');
+    (!tail.is_empty()).then(|| name.to_string())
+}
+
+/// Whether any archived refs value is not yet a JSON string list.
+fn has_legacy_archive_refs(conn: &rusqlite::Connection) -> bool {
+    let Ok(mut stmt) = conn.prepare("SELECT refs FROM tasks") else {
+        return false;
+    };
+    let rows: Vec<Option<String>> = stmt
+        .query_map([], |row| row.get::<_, Option<String>>(0))
+        .map(|rows| rows.filter_map(|row| row.ok()).collect())
+        .unwrap_or_default();
+    drop(stmt);
+    rows.into_iter()
+        .flatten()
+        .any(|raw| {
+            crate::core::task_refs::migrate(&raw)
+                .map(|refs| serde_json::to_string(&refs).ok().is_some_and(|e| e != raw))
+                .unwrap_or(true)
+        })
+}
+
+/// Whether any archived source_file value is still per-batch.
+fn has_legacy_archive_source_file(conn: &rusqlite::Connection) -> bool {
+    let mut found = false;
+    for (table, prefix) in [("tasks", "task"), ("issues", "issue")] {
+        let Ok(mut stmt) = conn.prepare(&format!("SELECT DISTINCT source_file FROM {table}"))
+        else {
+            continue;
+        };
+        let files: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map(|rows| rows.filter_map(|row| row.ok()).collect())
+            .unwrap_or_default();
+        drop(stmt);
+        for file in files {
+            if crate::core::archive_db::has_legacy_source_file(&conn, &file, prefix) {
+                found = true;
+            }
+        }
+    }
+    found
+}
 
 /// Run auto-fix on issue and task files, returns (fixed_items, unfixable_items)
 fn run_auto_fix(doc_root: &Path, global: bool) -> (Vec<String>, Vec<String>) {

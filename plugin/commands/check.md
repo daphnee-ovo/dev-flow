@@ -17,7 +17,9 @@ dow doctor
 Use `dow doctor --fix` when automatic repair is explicitly requested.
 
 Cross-version migration runs only through `dow doctor --fix --global`, which
-covers every branch under `.dev-doc`.
+covers every branch under `.dev-doc`. While a cross-version migration is
+pending, a plain `dow doctor --fix` is blocked and exits with code 2; it
+suggests `--fix --global`, or `--fix --force` to run only normal fixes.
 
 ## Notes
 

@@ -125,9 +125,40 @@ fn doctor_fix_migrates_legacy_files_test_to_top_level_block() {
     let doc = setup_project(dir.path());
     write_legacy_task(&doc);
 
-    // Migration is global-only: a plain --fix leaves the legacy layout alone.
+    // Migration is global-only: a plain --fix is blocked while the legacy
+    // layout is pending, and must not rewrite the file.
     let plain = run_dow(dir.path(), &["doctor", "--fix"]);
-    assert!(plain.status.success());
+    assert_eq!(plain.status.code(), Some(2));
+    let plain_text = String::from_utf8_lossy(&plain.stdout);
+    let plain_result: serde_json::Value = serde_json::from_slice(&plain.stdout).unwrap();
+    assert!(
+        plain_result["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item.as_str().unwrap().contains("cross-version migration is pending")),
+        "errors: {:?}",
+        plain_result["errors"]
+    );
+    assert!(
+        plain_text.contains("dow doctor --fix --global")
+            && plain_text.contains("dow doctor --fix --force"),
+        "stdout: {plain_text}"
+    );
+    let content = fs::read_to_string(doc.join("task/task_2026-07-12.md")).unwrap();
+    assert!(content.contains("      test: [tests/a.rs, bash tests/run.sh]"));
+
+    // --force opts out of the migration and runs only normal fixes.
+    let forced = run_dow(dir.path(), &["doctor", "--fix", "--force"]);
+    assert!(forced.status.success());
+    let forced_result: serde_json::Value = serde_json::from_slice(&forced.stdout).unwrap();
+    assert!(
+        warnings(&forced_result)
+            .iter()
+            .any(|warning| warning.contains("cross-version migration still pending")),
+        "warnings: {:?}",
+        warnings(&forced_result)
+    );
     let content = fs::read_to_string(doc.join("task/task_2026-07-12.md")).unwrap();
     assert!(content.contains("      test: [tests/a.rs, bash tests/run.sh]"));
 
@@ -322,4 +353,127 @@ fn doctor_global_detects_and_fixes_other_branches() {
     let content = fs::read_to_string(&other_task).unwrap();
     assert!(!content.contains("      test: ["), "content:\n{}", content);
     assert!(content.contains("  - test:\n"));
+}
+
+#[test]
+fn doctor_fix_blocked_by_pending_migration_names_the_culprit() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_project(dir.path());
+    write_legacy_task(&doc);
+
+    let output = run_dow(dir.path(), &["doctor", "--fix"]);
+    assert_eq!(output.status.code(), Some(2));
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let errors: Vec<String> = result["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|value| value.as_str().map(str::to_string))
+        .collect();
+    assert_eq!(errors.len(), 1);
+    let message = &errors[0];
+    assert!(message.contains("cross-version migration is pending"), "{message}");
+    assert!(message.contains("top-level test list"), "{message}");
+    assert!(message.contains("dow doctor --fix --global"), "{message}");
+    assert!(message.contains("dow doctor --fix --force"), "{message}");
+
+    // A blocked run stays read-only: the legacy layout survives untouched.
+    let content = fs::read_to_string(doc.join("task/task_2026-07-12.md")).unwrap();
+    assert!(content.contains("      test: [tests/a.rs, bash tests/run.sh]"));
+}
+
+#[test]
+fn doctor_fix_passes_when_no_migration_is_pending() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_project(dir.path());
+    write_current_task(&doc);
+
+    // A normal fix on current-layout data runs without the gate firing.
+    let output = run_dow(dir.path(), &["doctor", "--fix"]);
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        !result["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item
+                .as_str()
+                .unwrap()
+                .contains("cross-version migration")),
+        "errors: {:?}",
+        result["errors"]
+    );
+}
+
+#[test]
+fn doctor_fix_alias_is_blocked_the_same_way() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_project(dir.path());
+    write_legacy_task(&doc);
+
+    let output = run_dow(dir.path(), &["fix"]);
+    assert_eq!(output.status.code(), Some(2));
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(
+        result["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item
+                .as_str()
+                .unwrap()
+                .contains("cross-version migration is pending")),
+        "errors: {:?}",
+        result["errors"]
+    );
+}
+
+#[test]
+fn doctor_fix_blocked_by_legacy_archive_column() {
+    let dir = tempfile::tempdir().unwrap();
+    let _doc = setup_project(dir.path());
+    create_legacy_archive(dir.path());
+
+    let output = run_dow(dir.path(), &["doctor", "--fix"]);
+    assert_eq!(output.status.code(), Some(2));
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let message = result["errors"][0].as_str().unwrap().to_string();
+    assert!(message.contains("cross-version migration is pending"), "{message}");
+    assert!(message.contains("legacy files_test column"), "{message}");
+
+    // `dow fix` is blocked by the same pending migration.
+    let output = run_dow(dir.path(), &["fix"]);
+    assert_eq!(output.status.code(), Some(2));
+
+    // --force runs normal fixes; the pending migration is reported, not fixed.
+    let forced = run_dow(dir.path(), &["doctor", "--fix", "--force"]);
+    assert!(forced.status.success());
+    let forced_result: serde_json::Value = serde_json::from_slice(&forced.stdout).unwrap();
+    assert!(
+        warnings(&forced_result)
+            .iter()
+            .any(|warning| warning.contains("still pending") && warning.contains("files_test")),
+        "warnings: {:?}",
+        warnings(&forced_result)
+    );
+    assert!(archive_columns(dir.path())
+        .iter()
+        .any(|column| column == "files_test"));
+}
+
+#[test]
+fn doctor_fix_blocked_by_legacy_refs_in_task_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_project(dir.path());
+    fs::write(
+        doc.join("task/task_2026-07-12.md"),
+        "---\ntitle: TASK - legacy refs\nnums: 1\n---\n\n- [ ] TASK-T001: legacy refs\n  - type: feat\n  - priority: P1\n  - refs: user-request, SPEC-AC-001\n  - files:\n      create: []\n      modify: [src/lib.rs]\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - migrated\n",
+    )
+    .unwrap();
+
+    let output = run_dow(dir.path(), &["doctor", "--fix"]);
+    assert_eq!(output.status.code(), Some(2));
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let message = result["errors"][0].as_str().unwrap().to_string();
+    assert!(message.contains("legacy refs"), "{message}");
 }

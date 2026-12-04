@@ -17,7 +17,7 @@ fn setup_doctor_fixture(dir: &Path) {
     let branch = common::default_branch(dir);
     let issue_dir = dir.join(".dev-doc").join(branch).join("issue");
     fs::write(
-        issue_dir.join("issue_2026-05-26_1.md"),
+        issue_dir.join("issue_2026-05-26.md"),
         "- [ ] ISSUE-I001: malformed issue\n  - severity: P1\n  - location: src/main.rs:1\n  - description: missing frontmatter\n  - reproduce: run test\n  - fix:\n",
     )
     .unwrap();
@@ -171,7 +171,7 @@ fn fix_alias_matches_doctor_fix() {
         let issue = dir
             .join(".dev-doc")
             .join(branch)
-            .join("issue/issue_2026-05-26_1.md");
+            .join("issue/issue_2026-05-26.md");
         assert!(issue.exists());
         let content = fs::read_to_string(issue).unwrap();
         assert!(content.starts_with("---\nnums: 1\n"));
