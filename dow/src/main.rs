@@ -32,7 +32,11 @@ fn main() {
     let human = cli.human;
 
     if should_check_version(&cli.command) {
-        check_version_background();
+        // Async on purpose: the network check must not delay command start.
+        // The reqwest client already caps it at 10s; if the command itself
+        // exits earlier (timeout or completion), the thread dies with the
+        // process and the cache write is simply skipped.
+        std::thread::spawn(check_version_background);
     }
 
     let result = run_command(cli.command, human);
@@ -165,6 +169,8 @@ fn dispatch(command: Commands, human: bool) -> Result<i32, error::DowError> {
 }
 
 fn should_check_version(cmd: &Commands) -> bool {
+    // Setup/update/self-check/version own the version lifecycle; hooks and
+    // the timing-sensitive write commands must stay latency-free.
     !matches!(
         cmd,
         Commands::Setup(_)
@@ -172,6 +178,13 @@ fn should_check_version(cmd: &Commands) -> bool {
             | Commands::SelfCheck
             | Commands::Hooks { .. }
             | Commands::Version(_)
+            | Commands::Task {
+                command: cli::TaskCommands::Create(_) | cli::TaskCommands::Update(_)
+            }
+            | Commands::Issue {
+                command: cli::IssueCommands::Create(_) | cli::IssueCommands::Update(_)
+            }
+            | Commands::Claim(_)
     )
 }
 
