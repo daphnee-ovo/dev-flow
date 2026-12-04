@@ -109,7 +109,11 @@ fn create(args: TaskCreateArgs, _human: bool) -> Result<i32, DowError> {
 fn resolve_create_input(args: TaskCreateArgs) -> Result<Vec<TaskInput>, DowError> {
     let contract = reference_spec::task();
     let cli_input = args.into_input();
-    let stdin_data = read_stdin_if_available();
+    let stdin_data = if cli_input.is_empty() {
+        read_stdin_if_available()
+    } else {
+        None
+    };
     if stdin_data.is_some() && !cli_input.is_empty() {
         return Err(DowError::new(
             "cannot combine task CLI options with stdin JSON; use one input source",
@@ -203,7 +207,11 @@ fn update(args: TaskUpdateArgs) -> Result<i32, DowError> {
 fn resolve_update_input(args: TaskUpdateArgs) -> Result<TaskUpdateInput, DowError> {
     let contract = reference_spec::task();
     let cli_input = args.into_input();
-    let stdin_data = read_stdin_if_available();
+    let stdin_data = if cli_input.is_empty() {
+        read_stdin_if_available()
+    } else {
+        None
+    };
     if stdin_data.is_some() && !cli_input.is_empty() {
         return Err(DowError::new(
             "cannot combine task update CLI options with stdin JSON; use one input source",

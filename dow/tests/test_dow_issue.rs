@@ -363,33 +363,6 @@ fn test_issue_create_rejects_unscoped_files() {
 }
 
 #[test]
-fn test_issue_create_rejects_mixed_cli_and_stdin() {
-    let dir = tempfile::tempdir().unwrap();
-    let _doc = setup_env(dir.path());
-    let json_input = r#"{"title":"stdin issue","severity":"P1","location":"src/a.rs:1","desc":"d","reproduce":"r","type":"other","files":{"modify":["src/a.rs"]}}"#;
-
-    let mut child = Command::new(env!("CARGO_BIN_EXE_dow"))
-        .args(["issue", "create", "--title", "cli issue"])
-        .current_dir(dir.path())
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    use std::io::Write;
-    child
-        .stdin
-        .as_mut()
-        .unwrap()
-        .write_all(json_input.as_bytes())
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
-
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot combine"));
-}
-
-#[test]
 fn test_issue_update_nested_files_incremental() {
     let dir = tempfile::tempdir().unwrap();
     let doc = setup_env(dir.path());

@@ -20,6 +20,12 @@ mod output;
 use clap::Parser;
 use cli::{Cli, Commands, HooksCommands};
 use std::process;
+use std::time::Duration;
+
+/// Wall-clock budget for a single dow invocation, including in-command waits
+/// (locks, IO). Internal constant compiled into the binary, not user-visible
+/// configuration; long-running commands opt out via `timeout_exempt`.
+const EXECUTE_TIMEOUT: Duration = Duration::from_secs(5);
 
 fn main() {
     let cli = Cli::parse();
@@ -29,7 +35,81 @@ fn main() {
         check_version_background();
     }
 
-    let result = match cli.command {
+    let result = run_command(cli.command, human);
+
+    match result {
+        Ok(code) => process::exit(code),
+        Err(e) => {
+            eprintln!("{}", e);
+            process::exit(1);
+        }
+    }
+}
+
+/// Runs the command under the wall-clock timeout. Exempt commands run inline.
+/// Other commands run in `spawn_blocking`; if they do not finish within
+/// `EXECUTE_TIMEOUT` the process exits with code 1. The abandoned blocking
+/// task cannot be cancelled mid-flight (Rust sync code), so process-level
+/// exit is the kill mechanism.
+fn run_command(command: Commands, human: bool) -> Result<i32, error::DowError> {
+    if timeout_exempt(&command) {
+        return dispatch(command, human);
+    }
+
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .map_err(|e| error::DowError::new(format!("Failed to create runtime: {}", e), 1))?;
+
+    let outcome = rt.block_on(async move {
+        let task = tokio::task::spawn_blocking(move || dispatch(command, human));
+        match tokio::time::timeout(EXECUTE_TIMEOUT, task).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(join_err)) => {
+                Err(error::DowError::new(format!("worker task failed: {}", join_err), 1))
+            }
+            Err(_) => Err(error::DowError::new(
+                format!(
+                    "execution timed out after {}s; command aborted",
+                    EXECUTE_TIMEOUT.as_secs()
+                ),
+                1,
+            )),
+        }
+    });
+
+    // On timeout, skip the Runtime drop: BlockingPool::shutdown waits for the
+    // abandoned blocking worker (e.g. one stuck reading stdin), which would
+    // defeat the whole point of the deadline. Forgetting the runtime leaks
+    // the worker by design — the process exits right after and reclaims it.
+    if outcome.is_err() {
+        std::mem::forget(rt);
+    } else {
+        drop(rt);
+    }
+    outcome
+}
+
+/// Commands that legitimately run longer than the default timeout: they run
+/// test suites, interactive TUI, or long network transfers. Marked at the
+/// code level, not user-facing configuration.
+fn timeout_exempt(cmd: &Commands) -> bool {
+    matches!(
+        cmd,
+        Commands::Task {
+            command: cli::TaskCommands::Done { .. }
+        }
+            | Commands::Test(_)
+            | Commands::Setup(_)
+            | Commands::Update
+            | Commands::SelfCheck
+            | Commands::Dashboard(_)
+            | Commands::Hooks { .. }
+    )
+}
+
+fn dispatch(command: Commands, human: bool) -> Result<i32, error::DowError> {
+    match command {
         Commands::Show {
             ids,
             verbose,
@@ -81,14 +161,6 @@ fn main() {
         Commands::Update => commands::update::run(human),
         Commands::SelfCheck => commands::self_check::run(human),
         Commands::Dashboard(args) => commands::dashboard::run(args, human),
-    };
-
-    match result {
-        Ok(code) => process::exit(code),
-        Err(e) => {
-            eprintln!("{}", e);
-            process::exit(1);
-        }
     }
 }
 

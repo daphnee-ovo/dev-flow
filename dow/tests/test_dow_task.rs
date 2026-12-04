@@ -667,32 +667,6 @@ fn test_task_create_rejects_legacy_flat_json() {
 }
 
 #[test]
-fn test_task_create_rejects_mixed_cli_and_stdin() {
-    let dir = create_test_dir();
-    setup_env(&dir);
-
-    let json_input = r#"{"title":"stdin task","type":"feat","priority":"P1","refs":["User requested the test task"],"files":{"modify":["src/a.rs"]},"depends_on":[],"parallel":false,"complexity":"S","done_when":["done"]}"#;
-    let mut child = Command::new(dow_cmd())
-        .args(["task", "create", "--title", "cli task"])
-        .current_dir(&dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .as_mut()
-        .unwrap()
-        .write_all(json_input.as_bytes())
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
-
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot combine"));
-}
-
-#[test]
 fn test_task_update_json_reports_unknown_and_enum_errors() {
     let dir = create_test_dir();
     setup_env(&dir);

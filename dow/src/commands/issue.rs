@@ -111,7 +111,11 @@ fn create(args: IssueCreateArgs, _human: bool) -> Result<i32, DowError> {
 fn resolve_issue_create_input(args: IssueCreateArgs) -> Result<Vec<IssueCreateRecord>, DowError> {
     let contract = reference_spec::issue();
     let cli_input = args.into_input();
-    let stdin_data = read_issue_stdin_if_available();
+    let stdin_data = if cli_input.is_empty() {
+        read_issue_stdin_if_available()
+    } else {
+        None
+    };
     if stdin_data.is_some() && !cli_input.is_empty() {
         return Err(DowError::new(
             "cannot combine issue CLI options with stdin JSON; use one input source",
@@ -204,7 +208,11 @@ fn update(args: IssueUpdateArgs) -> Result<i32, DowError> {
 fn resolve_issue_update_input(args: IssueUpdateArgs) -> Result<IssueUpdateInput, DowError> {
     let contract = reference_spec::issue();
     let cli_input = args.into_input();
-    let stdin_data = read_issue_stdin_if_available();
+    let stdin_data = if cli_input.is_empty() {
+        read_issue_stdin_if_available()
+    } else {
+        None
+    };
     if stdin_data.is_some() && !cli_input.is_empty() {
         return Err(DowError::new(
             "cannot combine issue update CLI options with stdin JSON; use one input source",
