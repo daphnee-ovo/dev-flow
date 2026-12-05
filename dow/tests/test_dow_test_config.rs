@@ -158,7 +158,68 @@ fn test_failed_ci_creates_existing_issue_shape() {
         .find(|entry| entry.file_name().to_string_lossy().starts_with("issue_"))
         .unwrap();
     let issue = fs::read_to_string(issue_file.path()).unwrap();
-    assert!(issue.contains("Test fail:raw failure"));
+    assert!(issue.contains("Test TASK-T00 fail:raw failure"));
     assert!(issue.contains("raw failure"));
     assert!(issue.contains("type: test"));
+}
+
+#[test]
+fn test_full_ci_reuses_latest_issue_closes_on_pass_and_reopens_on_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_project(dir.path(), "test:\n  run: sh test-run.sh\n");
+    let script = dir.path().join("test-run.sh");
+    fs::write(&script, "#!/bin/sh\necho first failure >&2\nexit 1\n").unwrap();
+
+    for _ in 0..2 {
+        let output = Command::new(env!("CARGO_BIN_EXE_dow"))
+            .args(["test"])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+    }
+    let issue_path = fs::read_dir(doc.join("issue"))
+        .unwrap()
+        .flatten()
+        .find(|entry| entry.file_name().to_string_lossy().starts_with("issue_"))
+        .unwrap()
+        .path();
+    let first_issue = fs::read_to_string(&issue_path).unwrap();
+    assert_eq!(first_issue.matches("- [ ] ISSUE-I").count(), 1);
+    assert!(first_issue.contains("first failure"));
+
+    fs::write(&script, "#!/bin/sh\necho latest failure >&2\nexit 1\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_dow"))
+        .args(["test"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let issue = fs::read_to_string(&issue_path).unwrap();
+    assert_eq!(issue.matches("- [ ] ISSUE-I").count(), 1);
+    assert!(issue.contains("latest failure"));
+    assert!(!issue.contains("first failure"));
+
+    fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_dow"))
+        .args(["test"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let issue = fs::read_to_string(&issue_path).unwrap();
+    assert!(issue.contains("- [x] ISSUE-I"));
+    assert!(issue.contains("对应测试问题已被修复"));
+
+    fs::write(&script, "#!/bin/sh\necho failure after fix >&2\nexit 1\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_dow"))
+        .args(["test"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let issue = fs::read_to_string(&issue_path).unwrap();
+    assert_eq!(issue.matches("- [ ] ISSUE-I").count(), 1);
+    assert!(issue.contains("failure after fix"));
+    assert!(!issue.contains("- [x] ISSUE-I"));
 }

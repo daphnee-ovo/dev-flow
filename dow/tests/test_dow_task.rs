@@ -1032,6 +1032,61 @@ fn test_task_done_blocks_on_test_failure_and_creates_issue() {
 }
 
 #[test]
+fn test_task_test_reuses_latest_issue_and_closes_after_pass() {
+    let dir = create_test_dir();
+    setup_env(&dir);
+    let branch = default_branch(&dir);
+    let task_dir = dir.join(".dev-doc").join(&branch).join("task");
+    let issue_dir = dir.join(".dev-doc").join(&branch).join("issue");
+    let script = dir.join("fail.sh");
+    fs::write(&script, "#!/bin/sh\necho first task failure >&2\nexit 1\n").unwrap();
+    fs::write(
+        task_dir.join("task_2026-06-25_1.md"),
+        "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: Failing task\n  - type: feat\n  - priority: P0\n  - refs: [\"User requested the test task\"]\n  - test:\n      - fail.sh\n",
+    )
+    .unwrap();
+
+    for _ in 0..2 {
+        let output = Command::new(dow_cmd())
+            .args(["test", "TASK-T001"])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+    }
+    let issue_path = fs::read_dir(&issue_dir)
+        .unwrap()
+        .flatten()
+        .find(|entry| entry.file_name().to_string_lossy().starts_with("issue_"))
+        .unwrap()
+        .path();
+    let issue = fs::read_to_string(&issue_path).unwrap();
+    assert_eq!(issue.matches("- [ ] ISSUE-I").count(), 1);
+
+    fs::write(&script, "#!/bin/sh\necho latest task failure >&2\nexit 1\n").unwrap();
+    let output = Command::new(dow_cmd())
+        .args(["test", "TASK-T001"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let issue = fs::read_to_string(&issue_path).unwrap();
+    assert!(issue.contains("latest task failure"));
+    assert!(!issue.contains("first task failure"));
+
+    fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
+    let output = Command::new(dow_cmd())
+        .args(["test", "TASK-T001"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let issue = fs::read_to_string(&issue_path).unwrap();
+    assert!(issue.contains("- [x] ISSUE-I"));
+    assert!(issue.contains("对应测试问题已被修复"));
+}
+
+#[test]
 fn test_task_done_blocks_on_test_precondition_without_issue() {
     let dir = create_test_dir();
     setup_env(&dir);

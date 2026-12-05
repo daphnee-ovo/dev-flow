@@ -4,7 +4,7 @@ use super::test_execution::{
     execute_plans_with_progress, TestFailure, TestOutcome, TestProgress, TestSummary,
 };
 use crate::core::doc_root;
-use crate::core::issue::{create_issue_batch, IssueCreateRecord};
+use crate::core::issue::{sync_test_issue, IssueCreateRecord};
 use crate::error::DowError;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,8 +86,8 @@ fn execute_target_with_progress(
 
     let summary = execute_plans_with_progress(&plans, on_progress);
     let status = TestRunStatus::from(summary.outcome());
-    if status == TestRunStatus::TestFailed {
-        create_test_issues(target, &summary, &project_root);
+    if status != TestRunStatus::PreconditionFailed {
+        sync_test_issue_for_target(target, &summary, &project_root, status);
     }
 
     RunResult { status, summary }
@@ -138,53 +138,66 @@ fn precondition_result(
     }
 }
 
-fn create_test_issues(target: &TestTarget, summary: &TestSummary, project_root: &std::path::Path) {
-    let task_id = match target {
-        TestTarget::Full => None,
-        TestTarget::Task(id) => Some(id.as_str()),
+fn sync_test_issue_for_target(
+    target: &TestTarget,
+    summary: &TestSummary,
+    project_root: &std::path::Path,
+    status: TestRunStatus,
+) {
+    let target_id = match target {
+        TestTarget::Full => "TASK-T00",
+        TestTarget::Task(id) => id.as_str(),
     };
-    let records: Vec<IssueCreateRecord> = summary
-        .failures
-        .iter()
-        .filter(|failure| !failure.precondition)
-        .map(|failure| {
-            let summary_text = failure_summary(failure);
-            let title = match task_id {
-                Some(id) => format!("Test {} fail:{}", id, summary_text),
-                None => format!("Test fail:{}", summary_text),
-            };
-            let location = failure
+    let record = if status == TestRunStatus::TestFailed {
+        let failures: Vec<_> = summary
+            .failures
+            .iter()
+            .filter(|failure| !failure.precondition)
+            .collect();
+        if failures.is_empty() {
+            None
+        } else {
+            let summary_text = failure_summary(failures[0]);
+            let location = failures[0]
                 .files
                 .first()
                 .cloned()
-                .unwrap_or_else(|| failure.label.clone());
-            let reproduce = if failure.command.is_empty() {
-                format!("project_root: {}", project_root.display())
-            } else {
-                format!(
-                    "{}\nproject_root: {}",
-                    failure.command,
-                    project_root.display()
-                )
-            };
-            IssueCreateRecord {
-                title,
+                .unwrap_or_else(|| failures[0].label.clone());
+            let reproduce = failures
+                .iter()
+                .map(|failure| {
+                    if failure.command.is_empty() {
+                        failure.label.clone()
+                    } else {
+                        format!("{}: {}", failure.label, failure.command)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            Some(IssueCreateRecord {
+                title: format!("Test {} fail:{}", target_id, summary_text),
                 severity: "P1".to_string(),
                 location,
-                desc: failure.raw_message(),
-                reproduce,
+                desc: failures
+                    .iter()
+                    .map(|failure| format!("{}: {}", failure.label, failure.raw_message()))
+                    .collect::<Vec<_>>()
+                    .join("\\n"),
+                reproduce: format!("{}\nproject_root: {}", reproduce, project_root.display()),
                 issue_type: "test".to_string(),
-                files_modify: failure.files.clone(),
+                files_modify: failures
+                    .iter()
+                    .flat_map(|failure| failure.files.clone())
+                    .collect(),
                 files_create: vec![],
-            }
-        })
-        .collect();
+            })
+        }
+    } else {
+        None
+    };
 
-    if records.is_empty() {
-        return;
-    }
-    if let Err(error) = create_issue_batch(records) {
-        eprintln!("[dev-flow] failed to create test ISSUE: {}", error);
+    if let Err(error) = sync_test_issue(target_id, record) {
+        eprintln!("[dev-flow] failed to sync test ISSUE: {}", error);
     }
 }
 

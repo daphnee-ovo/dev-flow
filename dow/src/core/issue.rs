@@ -433,6 +433,94 @@ pub(crate) fn find_issue_by_id(
     Err(DowError::new(format!("Issue {} not found", id), 1))
 }
 
+/// Keep one generated test-failure issue per target and update it from the latest run.
+pub(crate) fn sync_test_issue(
+    target: &str,
+    record: Option<IssueCreateRecord>,
+) -> Result<(), DowError> {
+    let issue_dir = doc_root::resolve(crate::core::DOC_DIR).join("issue");
+    let title_prefix = format!("Test {} fail:", target);
+    let mut existing = None;
+
+    if issue_dir.is_dir() {
+        for entry in fs::read_dir(&issue_dir)
+            .map_err(|e| DowError::new(format!("Failed to read issue directory: {}", e), 1))?
+            .flatten()
+        {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !name.ends_with(".md")
+                || !(name.starts_with("issue_") || name.starts_with("closed_issue_"))
+            {
+                continue;
+            }
+            let Ok(content) = fs::read_to_string(entry.path()) else {
+                continue;
+            };
+            for line in content
+                .lines()
+                .filter(|line| line.starts_with("- [ ]") || line.starts_with("- [x]"))
+            {
+                let Some(id) = item_id::extract_from_line(line) else {
+                    continue;
+                };
+                let Some((status_line, parsed)) = parse_issue_detail(&content, &id.full()) else {
+                    continue;
+                };
+                if parsed.issue_type == "test" && parsed.title.starts_with(&title_prefix) {
+                    existing = Some((entry.path(), status_line, parsed));
+                    break;
+                }
+            }
+            if existing.is_some() {
+                break;
+            }
+        }
+    }
+
+    match (record, existing) {
+        (Some(record), Some((path, status_line, parsed))) => {
+            let content = fs::read_to_string(&path)
+                .map_err(|e| DowError::new(format!("Failed to read issue file: {}", e), 1))?;
+            let content = content
+                .lines()
+                .map(|line| {
+                    if line == status_line {
+                        line.replacen("- [x]", "- [ ]", 1)
+                    } else {
+                        line.to_string()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let content = replace_issue_entry_in_content(
+                &content,
+                &parsed.id,
+                &record.title,
+                &record.issue_type,
+                &record.severity,
+                &record.location,
+                &record.desc,
+                &record.reproduce,
+                "",
+                &record.files_modify,
+                &record.files_create,
+            );
+            fs::write(path, content)
+                .map_err(|e| DowError::new(format!("Failed to update test issue: {}", e), 1))
+        }
+        (Some(record), None) => create_issue_batch(vec![record]).map(|_| ()),
+        (None, Some((path, status_line, parsed))) => {
+            if status_line.starts_with("- [x]") {
+                return Ok(());
+            }
+            close_issue(&parsed.id, Some("对应测试问题已被修复"))?;
+            let _ = path;
+            Ok(())
+        }
+        (None, None) => Ok(()),
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct IssueUpdateInput {
     title: Option<String>,
