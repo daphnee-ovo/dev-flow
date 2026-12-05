@@ -296,12 +296,7 @@ fn collect_doc_roots(dir: &Path, roots: &mut Vec<PathBuf>) {
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
             let path = entry.path();
-            if entry.file_type().is_ok_and(|kind| kind.is_dir())
-                && !matches!(
-                    entry.file_name().to_str(),
-                    Some("task" | "issue" | "archive")
-                )
-            {
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                 if path.join("STATUS.yaml").exists() {
                     roots.push(path.clone());
                 }

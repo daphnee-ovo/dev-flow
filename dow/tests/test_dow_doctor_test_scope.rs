@@ -479,6 +479,25 @@ fn doctor_without_global_skips_other_branches() {
 }
 
 #[test]
+fn doctor_global_scans_status_directories_named_task_issue_and_archive() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_project(dir.path());
+    for branch in ["task", "issue", "archive"] {
+        add_legacy_branch(&doc, branch);
+    }
+
+    let output = run_dow(dir.path(), &["doctor", "--global"]);
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let found = warnings(&result);
+    for branch in ["task", "issue", "archive"] {
+        assert!(
+            found.iter().any(|warning| warning.contains(&format!("{branch}: "))),
+            "expected warning from {branch} branch, got: {found:?}"
+        );
+    }
+}
+
+#[test]
 fn doctor_global_detects_and_fixes_other_branches() {
     let dir = tempfile::tempdir().unwrap();
     let doc = setup_project(dir.path());
