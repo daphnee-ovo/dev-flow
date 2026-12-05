@@ -27,19 +27,21 @@ impl From<TestOutcome> for TestRunStatus {
 pub(crate) struct RunResult {
     pub(crate) status: TestRunStatus,
     pub(crate) summary: TestSummary,
+    pub(crate) closed_issue: Option<String>,
 }
 
 pub(crate) struct TaskTestCheck {
     pub(crate) has_tests: bool,
     pub(crate) passed: bool,
     pub(crate) exit_code: i32,
+    pub(crate) closed_issue: Option<String>,
 }
 
-pub(crate) fn check_task_test(task_id: &str) -> Result<(), DowError> {
+pub(crate) fn check_task_test(task_id: &str) -> Result<Option<String>, DowError> {
     let target = TestTarget::Task(task_id.to_string());
     let result = execute_target(&target);
     if result.status == TestRunStatus::Pass {
-        return Ok(());
+        return Ok(result.closed_issue);
     }
 
     Err(DowError::new(
@@ -58,6 +60,7 @@ pub(crate) fn check_task_test_verbose(
         has_tests: result.summary.total > 0,
         passed: result.status == TestRunStatus::Pass,
         exit_code: result.summary.exit_code(),
+        closed_issue: result.closed_issue,
     }
 }
 
@@ -86,11 +89,17 @@ fn execute_target_with_progress(
 
     let summary = execute_plans_with_progress(&plans, on_progress);
     let status = TestRunStatus::from(summary.outcome());
-    if status != TestRunStatus::PreconditionFailed {
-        sync_test_issue_for_target(target, &summary, &project_root, status);
-    }
+    let closed_issue = if status != TestRunStatus::PreconditionFailed {
+        sync_test_issue_for_target(target, &summary, &project_root, status)
+    } else {
+        None
+    };
 
-    RunResult { status, summary }
+    RunResult {
+        status,
+        summary,
+        closed_issue,
+    }
 }
 
 fn failure_message(summary: &TestSummary) -> String {
@@ -135,6 +144,7 @@ fn precondition_result(
             precondition_failed: 1,
             failures: vec![failure],
         },
+        closed_issue: None,
     }
 }
 
@@ -143,7 +153,7 @@ fn sync_test_issue_for_target(
     summary: &TestSummary,
     project_root: &std::path::Path,
     status: TestRunStatus,
-) {
+) -> Option<String> {
     let target_id = match target {
         TestTarget::Full => "TASK-T00",
         TestTarget::Task(id) => id.as_str(),
@@ -196,8 +206,12 @@ fn sync_test_issue_for_target(
         None
     };
 
-    if let Err(error) = sync_test_issue(target_id, record) {
-        eprintln!("[dev-flow] failed to sync test ISSUE: {}", error);
+    match sync_test_issue(target_id, record) {
+        Ok(closed_issue) => closed_issue,
+        Err(error) => {
+            eprintln!("[dev-flow] failed to sync test ISSUE: {}", error);
+            None
+        }
     }
 }
 

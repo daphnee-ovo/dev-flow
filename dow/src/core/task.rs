@@ -17,6 +17,7 @@ pub(crate) struct DoneResult {
     pub(crate) has_tests: bool,
     pub(crate) completed: bool,
     pub(crate) exit_code: i32,
+    pub(crate) closed_issue: Option<String>,
 }
 
 pub(crate) fn done_single(
@@ -30,13 +31,13 @@ pub(crate) fn done_single(
     for path in &all_files {
         if let Ok(content) = fs::read_to_string(path) {
             if content.contains(&format!("- [ ] {}:", id)) {
-                let test_check = if verbose {
-                    Some(test_runner::check_task_test_verbose(id, |progress| {
-                        on_progress(progress)
-                    }))
+                let (test_check, closed_issue) = if verbose {
+                    let check =
+                        test_runner::check_task_test_verbose(id, |progress| on_progress(progress));
+                    let closed_issue = check.closed_issue.clone();
+                    (Some(check), closed_issue)
                 } else {
-                    test_runner::check_task_test(id)?;
-                    None
+                    (None, test_runner::check_task_test(id)?)
                 };
 
                 if let Some(check) = &test_check {
@@ -45,6 +46,7 @@ pub(crate) fn done_single(
                             has_tests: check.has_tests,
                             completed: false,
                             exit_code: check.exit_code,
+                            closed_issue,
                         });
                     }
                 }
@@ -69,6 +71,7 @@ pub(crate) fn done_single(
                     has_tests: test_check.map(|check| check.has_tests).unwrap_or(false),
                     completed: true,
                     exit_code: 0,
+                    closed_issue,
                 });
             }
         }

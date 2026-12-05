@@ -598,6 +598,12 @@ fn done_multi(ids: &[String], verbose: bool) -> Result<i32, DowError> {
             print_verbose_test_progress(id, &mut output_needs_newline, progress)
         })?;
         had_tests |= result.has_tests;
+        if let Some(issue_id) = &result.closed_issue {
+            println!(
+                "[dev-flow] Tests passed; corresponding issue {} was automatically closed.",
+                issue_id
+            );
+        }
         statuses.push((id.as_str(), result.completed));
         if !result.completed {
             if verbose {

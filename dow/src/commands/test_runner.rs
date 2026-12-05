@@ -15,6 +15,8 @@ struct TestOutput<'a> {
     test_failed: usize,
     precondition_failed: usize,
     failures: &'a [TestFailure],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
 }
 
 pub fn run(args: TestArgs, human: bool) -> Result<i32, DowError> {
@@ -38,11 +40,21 @@ fn print_result(target: &TestTarget, result: &RunResult, human: bool) {
         TestRunStatus::PreconditionFailed => "PRECONDITION_FAILED",
     };
 
+    let message = result.closed_issue.as_ref().map(|issue_id| {
+        format!(
+            "Tests passed; corresponding issue {} was automatically closed.",
+            issue_id
+        )
+    });
+
     if human {
         println!(
             "[dev-flow] {} {}: {}/{} passed",
             target_label, outcome, result.summary.passed, result.summary.total
         );
+        if let Some(message) = &message {
+            println!("[dev-flow] {}", message);
+        }
         for failure in &result.summary.failures {
             println!("[dev-flow] {}: {}", failure.label, failure.raw_message());
         }
@@ -55,6 +67,7 @@ fn print_result(target: &TestTarget, result: &RunResult, human: bool) {
             test_failed: result.summary.test_failed,
             precondition_failed: result.summary.precondition_failed,
             failures: &result.summary.failures,
+            message,
         });
     }
 }

@@ -49,6 +49,7 @@ fn test_full_ci_runs_all_commands() {
     assert_eq!(json["outcome"], "PASS");
     assert_eq!(json["total"], 2);
     assert_eq!(json["passed"], 2);
+    assert!(json["message"].is_null());
 }
 
 #[test]
@@ -161,6 +162,7 @@ fn test_failed_ci_creates_existing_issue_shape() {
     assert!(issue.contains("Test TASK-T00 fail:raw failure"));
     assert!(issue.contains("raw failure"));
     assert!(issue.contains("type: test"));
+    assert!(json["message"].is_null());
 }
 
 #[test]
@@ -207,9 +209,14 @@ fn test_full_ci_reuses_latest_issue_closes_on_pass_and_reopens_on_failure() {
         .output()
         .unwrap();
     assert!(output.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        json["message"],
+        "Tests passed; corresponding issue ISSUE-I001 was automatically closed."
+    );
     let issue = fs::read_to_string(&issue_path).unwrap();
     assert!(issue.contains("- [x] ISSUE-I"));
-    assert!(issue.contains("对应测试问题已被修复"));
+    assert!(issue.contains("The corresponding test issue has been fixed."));
 
     fs::write(&script, "#!/bin/sh\necho failure after fix >&2\nexit 1\n").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_dow"))
@@ -222,4 +229,14 @@ fn test_full_ci_reuses_latest_issue_closes_on_pass_and_reopens_on_failure() {
     assert_eq!(issue.matches("- [ ] ISSUE-I").count(), 1);
     assert!(issue.contains("failure after fix"));
     assert!(!issue.contains("- [x] ISSUE-I"));
+
+    fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_dow"))
+        .args(["test", "--human"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout)
+        .contains("Tests passed; corresponding issue ISSUE-I001 was automatically closed."));
 }

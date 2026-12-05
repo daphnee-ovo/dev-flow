@@ -1081,9 +1081,46 @@ fn test_task_test_reuses_latest_issue_and_closes_after_pass() {
         .output()
         .unwrap();
     assert!(output.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        json["message"],
+        "Tests passed; corresponding issue ISSUE-I001 was automatically closed."
+    );
     let issue = fs::read_to_string(&issue_path).unwrap();
     assert!(issue.contains("- [x] ISSUE-I"));
-    assert!(issue.contains("对应测试问题已被修复"));
+    assert!(issue.contains("The corresponding test issue has been fixed."));
+}
+
+#[test]
+fn test_task_done_reports_when_passing_test_closes_issue() {
+    let dir = create_test_dir();
+    setup_env(&dir);
+    let branch = default_branch(&dir);
+    let task_dir = dir.join(".dev-doc").join(&branch).join("task");
+    let script = dir.join("fail.sh");
+    fs::write(&script, "#!/bin/sh\necho failing >&2\nexit 1\n").unwrap();
+    fs::write(
+        task_dir.join("task_2026-06-25_1.md"),
+        "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: Failing task\n  - type: feat\n  - priority: P0\n  - refs: [\"User requested the test task\"]\n  - test:\n      - fail.sh\n",
+    )
+    .unwrap();
+
+    let failed = Command::new(dow_cmd())
+        .args(["task", "done", "TASK-T001"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(failed.status.code(), Some(1));
+
+    fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
+    let passed = Command::new(dow_cmd())
+        .args(["task", "done", "TASK-T001"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(passed.status.success());
+    assert!(String::from_utf8_lossy(&passed.stdout)
+        .contains("Tests passed; corresponding issue ISSUE-I001 was automatically closed."));
 }
 
 #[test]

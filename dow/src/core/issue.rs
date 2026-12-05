@@ -437,7 +437,7 @@ pub(crate) fn find_issue_by_id(
 pub(crate) fn sync_test_issue(
     target: &str,
     record: Option<IssueCreateRecord>,
-) -> Result<(), DowError> {
+) -> Result<Option<String>, DowError> {
     let issue_dir = doc_root::resolve(crate::core::DOC_DIR).join("issue");
     let title_prefix = format!("Test {} fail:", target);
     let mut existing = None;
@@ -506,18 +506,21 @@ pub(crate) fn sync_test_issue(
                 &record.files_create,
             );
             fs::write(path, content)
+                .map(|_| None)
                 .map_err(|e| DowError::new(format!("Failed to update test issue: {}", e), 1))
         }
-        (Some(record), None) => create_issue_batch(vec![record]).map(|_| ()),
-        (None, Some((path, status_line, parsed))) => {
+        (Some(record), None) => create_issue_batch(vec![record]).map(|_| None),
+        (None, Some((_path, status_line, parsed))) => {
             if status_line.starts_with("- [x]") {
-                return Ok(());
+                return Ok(None);
             }
-            close_issue(&parsed.id, Some("对应测试问题已被修复"))?;
-            let _ = path;
-            Ok(())
+            close_issue(
+                &parsed.id,
+                Some("The corresponding test issue has been fixed."),
+            )?;
+            Ok(Some(parsed.id))
         }
-        (None, None) => Ok(()),
+        (None, None) => Ok(None),
     }
 }
 
