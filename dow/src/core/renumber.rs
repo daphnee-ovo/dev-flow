@@ -17,8 +17,10 @@ use std::path::Path;
 pub struct RenumberResult {
     /// Number of IDs that were changed
     pub changed: u32,
-    /// Mapping of old_num → new_num for reporting
+    /// Mapping of old_num → new_num for reporting changed IDs
     pub renames: Vec<(u32, u32)>,
+    /// Mapping for every item, including unchanged IDs and duplicate old IDs
+    pub mappings: Vec<(u32, u32)>,
 }
 
 /// Renumber all IDs sequentially (1, 2, 3...) ordered by file date, file seq, line index.
@@ -45,6 +47,7 @@ pub fn plan(
         return Ok(RenumberResult {
             changed: 0,
             renames: vec![],
+            mappings: vec![],
         });
     }
 
@@ -117,12 +120,14 @@ pub fn plan(
                 return Ok(RenumberResult {
                     changed: 0,
                     renames: vec![],
+                    mappings: vec![],
                 });
             }
         } else {
             return Ok(RenumberResult {
                 changed: 0,
                 renames: vec![],
+                mappings: vec![],
             });
         }
     }
@@ -138,9 +143,11 @@ pub fn plan(
     // Assign new sequential numbers
     let mut file_renames: HashMap<std::path::PathBuf, Vec<(usize, u32, u32)>> = HashMap::new();
     let mut global_renames: Vec<(u32, u32)> = Vec::new();
+    let mut mappings: Vec<(u32, u32)> = Vec::new();
 
     for (new_idx, item) in items.iter().enumerate() {
         let new_num = (new_idx + 1) as u32;
+        mappings.push((item.current_num, new_num));
         if new_num != item.current_num {
             file_renames
                 .entry(item.file_path.clone())
@@ -154,6 +161,7 @@ pub fn plan(
         return Ok(RenumberResult {
             changed: 0,
             renames: vec![],
+            mappings,
         });
     }
 
@@ -186,6 +194,7 @@ pub fn plan(
     Ok(RenumberResult {
         changed: total_changed,
         renames: global_renames,
+        mappings,
     })
 }
 

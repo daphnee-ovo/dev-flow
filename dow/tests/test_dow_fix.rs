@@ -52,6 +52,63 @@ fn run_fix(dir: &Path) -> serde_json::Value {
 }
 
 #[test]
+fn test_fix_renumbers_task_id_references_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_env(dir.path());
+    let task = |id: &str, title: &str, depends_on: &str, refs: &str, done_when: &str| {
+        format!(
+            "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] {id}: {title}\n  - type: feat\n  - priority: P1\n  - refs: [{refs}]\n  - files:\n      create: []\n      modify: [src/lib.rs]\n  - test:\n  - depends_on: [{depends_on}]\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - {done_when}\n"
+        )
+    };
+    fs::write(
+        doc.join("task/task_2026-06-16.md"),
+        task(
+            "TASK-T004",
+            "reference holder",
+            "TASK-T001",
+            "\"TASK-T001\"",
+            "Requires TASK-T001",
+        ),
+    )
+    .unwrap();
+    for (date, id, title) in [
+        ("2026-06-17", "TASK-T001", "duplicate one"),
+        ("2026-06-18", "TASK-T001", "duplicate two"),
+        ("2026-06-19", "TASK-T002", "third"),
+        ("2026-06-20", "TASK-T003", "fourth"),
+    ] {
+        fs::write(
+            doc.join(format!("task/task_{date}.md")),
+            task(id, title, "", "\"user-request\"", "done"),
+        )
+        .unwrap();
+    }
+
+    run_fix(dir.path());
+
+    let holder = fs::read_to_string(doc.join("task/task_2026-06-16.md")).unwrap();
+    assert!(
+        holder.contains("depends_on: [TASK-T002, TASK-T003]"),
+        "{holder}"
+    );
+    assert!(
+        holder.contains("refs: [\"TASK-T002, TASK-T003\"]"),
+        "{holder}"
+    );
+    assert!(holder.contains("Requires TASK-T002, TASK-T003"), "{holder}");
+    let duplicate_one = fs::read_to_string(doc.join("task/task_2026-06-17.md")).unwrap();
+    let duplicate_two = fs::read_to_string(doc.join("task/task_2026-06-18.md")).unwrap();
+    assert!(
+        duplicate_one.contains("TASK-T002: duplicate one"),
+        "{duplicate_one}"
+    );
+    assert!(
+        duplicate_two.contains("TASK-T003: duplicate two"),
+        "{duplicate_two}"
+    );
+}
+
+#[test]
 fn test_fix_leaves_checked_issue_file_in_place() {
     let dir = tempfile::tempdir().unwrap();
     let doc = setup_env(dir.path());

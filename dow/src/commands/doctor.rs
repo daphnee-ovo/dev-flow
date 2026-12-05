@@ -1344,6 +1344,15 @@ fn run_step(
                 ) {
                     Ok(result) => {
                         if result.changed > 0 {
+                            if let Err(error) =
+                                update_task_id_references(root, &result.mappings, changes)
+                            {
+                                return (
+                                    fixed,
+                                    unfixable,
+                                    Some(format!("task renumbering failed: {error}")),
+                                );
+                            }
                             fixed.push(format!(
                                 "{prefix}task global sequence renumbering: fixed {} items",
                                 result.changed
@@ -1584,6 +1593,81 @@ fn fix_issue_file(path: &Path, changes: &mut FileChanges) -> (Vec<String>, Vec<S
 }
 
 /// Plan fixes for a single task file, returning (fixed, unfixable).
+fn update_task_id_references(
+    root: &Path,
+    mappings: &[(u32, u32)],
+    changes: &mut FileChanges,
+) -> Result<(), String> {
+    let mut targets = crate::core::task::all_task_files_including_done(&root.join("task"));
+    for directory in [root.join("issue")] {
+        if let Ok(entries) = fs::read_dir(&directory) {
+            targets.extend(entries.flatten().filter_map(|entry| {
+                let name = entry.file_name().to_string_lossy().to_string();
+                (name.ends_with(".md")
+                    && (name.starts_with("issue_") || name.starts_with("closed_issue_")))
+                .then(|| entry.path())
+            }));
+        }
+    }
+
+    // Duplicate IDs can be created by manual edits or merges, and an existing
+    // reference cannot tell which duplicate the user intended. Do not guess:
+    // expose every renumbered candidate so users can resolve it by task meaning.
+    let mut mapping: std::collections::BTreeMap<u32, std::collections::BTreeSet<u32>> =
+        std::collections::BTreeMap::new();
+    for &(old, new) in mappings {
+        mapping.entry(old).or_default().insert(new);
+    }
+    if mapping.is_empty() {
+        return Ok(());
+    }
+
+    let replacements: Vec<_> = mapping
+        .into_iter()
+        .map(|(old, candidates)| {
+            let new_ids = candidates
+                .into_iter()
+                .map(|new| format!("TASK-T{new:03}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            (format!("TASK-T{old:03}"), new_ids)
+        })
+        .collect();
+    for path in targets {
+        let original = match changes.get(&path) {
+            Some(Some(bytes)) => String::from_utf8(bytes.clone())
+                .map_err(|error| format!("cannot decode {}: {error}", path.display()))?,
+            Some(None) => continue,
+            None => fs::read_to_string(&path)
+                .map_err(|error| format!("cannot read {}: {error}", path.display()))?,
+        };
+        let mut updated = String::with_capacity(original.len());
+        for line in original.split_inclusive('\n') {
+            // The task heading has already received its own ID from the
+            // renumber plan. Only rewrite mentions in the remaining content.
+            if line.starts_with("- [") {
+                updated.push_str(line);
+                continue;
+            }
+            let mut rewritten = line.to_string();
+            let mut temporary = Vec::new();
+            for (index, (old_id, new_id)) in replacements.iter().enumerate() {
+                let marker = format!("\u{1f}dow-task-id-{index}\u{1f}");
+                rewritten = rewritten.replace(old_id, &marker);
+                temporary.push((marker, new_id));
+            }
+            for (marker, new_id) in temporary {
+                rewritten = rewritten.replace(&marker, new_id);
+            }
+            updated.push_str(&rewritten);
+        }
+        if updated != original {
+            changes.insert(path, Some(updated.into_bytes()));
+        }
+    }
+    Ok(())
+}
+
 fn fix_task_file(path: &Path, changes: &mut FileChanges) -> (Vec<String>, Vec<String>) {
     let mut fixed = Vec::new();
     let mut unfixable = Vec::new();
