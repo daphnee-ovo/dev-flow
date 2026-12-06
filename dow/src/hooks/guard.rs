@@ -537,7 +537,7 @@ fn check_agent_file_access(
         } else if expired {
             return Some(format!(
                 "[dev-flow BLOCKED] claim expired. Writing to {} is not allowed.\n\
-                → `dow claim <TASK_ID>` to re-claim your task.",
+                → `dow claim <TASK_OR_ISSUE_ID>` to re-claim your task or issue.",
                 path.display()
             ));
         } else if has_undone {

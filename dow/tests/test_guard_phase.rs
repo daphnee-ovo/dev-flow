@@ -305,6 +305,25 @@ fn test_dev_tmp_code_allowed() {
 }
 
 #[test]
+fn test_dev_expired_claim_hint_names_task_and_issue() {
+    let dir = create_test_dir();
+    setup_env(&dir, "DEV", "quick");
+    let branch = default_branch(&dir);
+    let doc = dir.join(".dev-doc").join(branch);
+    fs::write(
+        doc.join("claim.lock"),
+        r#"{"claims":[{"id":"TASK-T001","ts":1,"agent_id":"pid:123"}],"ttl":600}"#,
+    )
+    .unwrap();
+
+    let (stdout, _) = run_guard(&dir, "src/main.rs");
+    assert_deny(&stdout);
+    assert!(stdout.contains("claim expired"));
+    assert!(stdout.contains("<TASK_OR_ISSUE_ID>"));
+    assert!(stdout.contains("task or issue"));
+}
+
+#[test]
 fn test_dev_no_claim_denied_with_hint() {
     let dir = create_test_dir();
     setup_env(&dir, "DEV", "quick");
