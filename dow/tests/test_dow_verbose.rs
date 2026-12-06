@@ -90,6 +90,28 @@ fn task_done_verbose_streams_success_output_and_completion_status() {
 }
 
 #[test]
+fn test_verbose_uses_the_same_progress_output_as_task_done() {
+    let dir = fixture();
+    write_task(dir.path(), &["tests/pass.sh"]);
+    fs::create_dir_all(dir.path().join("tests")).unwrap();
+    fs::write(
+        dir.path().join("tests/pass.sh"),
+        "#!/bin/sh\nprintf 'visible test output\\n'\n",
+    )
+    .unwrap();
+
+    let output = run_dow(dir.path(), &["test", "T001", "-v", "-H"]);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "stdout: {}", stdout);
+    assert!(stdout.contains("[dev-flow] TASK-T001 Shell tests/pass.sh\n"));
+    assert!(stdout.lines().any(|line| line == "visible test output"));
+    assert!(stdout
+        .lines()
+        .any(|line| line == "TASK-T001 Shell tests/pass.sh PASS"));
+    assert!(stdout.contains("[dev-flow] TASK-T001 PASS: 1/1 passed"));
+}
+
+#[test]
 fn task_done_verbose_streams_failure_and_reports_task_not_completed() {
     let dir = fixture();
     write_task(dir.path(), &["tests/fail.sh"]);

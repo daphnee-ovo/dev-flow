@@ -12,7 +12,6 @@ use crate::core::task::{
     resolve_task_dir, strip_test_prefix, validate_task_create_map, write_task_batch, TaskDetail,
     TaskFiles, TaskInput, TaskUpdateInput,
 };
-use crate::core::test_execution::{TestOutcome, TestProgress};
 use crate::core::{item_id, reference_spec};
 use crate::error::DowError;
 use crate::output;
@@ -595,7 +594,11 @@ fn done_multi(ids: &[String], verbose: bool) -> Result<i32, DowError> {
     for id in ids {
         let mut output_needs_newline = false;
         let result = crate::core::task::done_single(id, verbose, |progress| {
-            print_verbose_test_progress(id, &mut output_needs_newline, progress)
+            crate::commands::test_runner::print_verbose_test_progress(
+                id,
+                &mut output_needs_newline,
+                progress,
+            )
         })?;
         had_tests |= result.has_tests;
         if let Some(issue_id) = &result.closed_issue {
@@ -618,43 +621,6 @@ fn done_multi(ids: &[String], verbose: bool) -> Result<i32, DowError> {
     }
 
     Ok(0)
-}
-
-fn print_verbose_test_progress(
-    task_id: &str,
-    output_needs_newline: &mut bool,
-    progress: TestProgress,
-) {
-    let stdout = io::stdout();
-    let mut stdout = stdout.lock();
-
-    match progress {
-        TestProgress::Started { label } => {
-            if *output_needs_newline {
-                let _ = writeln!(stdout);
-                *output_needs_newline = false;
-            }
-            let _ = writeln!(stdout, "[dev-flow] {} {}", task_id, label);
-        }
-        TestProgress::Output { text } => {
-            let _ = stdout.write_all(text.as_bytes());
-            *output_needs_newline = !text.ends_with('\n');
-        }
-        TestProgress::Finished { label, outcome } => {
-            if *output_needs_newline {
-                let _ = writeln!(stdout);
-                *output_needs_newline = false;
-            }
-            let outcome = match outcome {
-                TestOutcome::Pass => "PASS",
-                TestOutcome::TestFailed => "FAIL",
-                TestOutcome::PreconditionFailed => "PRECONDITION FAILED",
-            };
-            let _ = writeln!(stdout, "{} {} {}", task_id, label, outcome);
-        }
-    }
-
-    let _ = stdout.flush();
 }
 
 fn print_task_done_summary(statuses: &[(&str, bool)], had_tests: bool) {

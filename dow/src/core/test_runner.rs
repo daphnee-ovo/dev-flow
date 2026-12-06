@@ -68,7 +68,7 @@ pub(crate) fn execute_target(target: &TestTarget) -> RunResult {
     execute_target_with_progress(target, |_| {})
 }
 
-fn execute_target_with_progress(
+pub(crate) fn execute_target_with_progress(
     target: &TestTarget,
     on_progress: impl FnMut(TestProgress),
 ) -> RunResult {

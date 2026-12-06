@@ -1,38 +1,4 @@
-// FrameworkTree
-// cli.rs
-// ├── struct Cli
-// ├── enum Commands
-// ├── enum TaskCommands
-// ├── struct TaskListArgs
-// ├── struct TaskReopenArgs
-// ├── struct TaskRemoveArgs
-// ├── enum IssueCommands
-// ├── struct IssueListArgs
-// ├── struct IssueReopenArgs
-// ├── struct IssueRemoveArgs
-// ├── enum ChangelogCommands
-// ├── struct ChangelogAddArgs
-// ├── enum BrainstormCommands
-// ├── enum PrdCommands
-// ├── enum SpecCommands
-// ├── struct StatusArgs
-// ├── enum StatusCommands
-// ├── struct StatusSetArgs
-// ├── struct DoctorArgs
-// ├── struct InitArgs
-// ├── struct IterateArgs
-// ├── struct TestArgs
-// ├── struct VersionArgs
-// ├── struct RollbackArgs
-// ├── struct ClaimArgs
-// ├── struct DashboardArgs
-// ├── struct SetupArgs
-// ├── enum ArchiveCommands
-// ├── enum InboxCommands
-// └── enum HooksCommands
-
-// dow/src/
-// ├── cli.rs  -- clap subcommand and parameter definitions
+// CLI command and argument definitions.
 
 use clap::{Parser, Subcommand};
 
@@ -505,6 +471,10 @@ pub struct TestArgs {
     /// Run tests for a specific Task ID; omit for the full project suite
     #[arg(value_name = "TASK-ID")]
     pub task_id: Option<String>,
+
+    /// Stream test output and show per-test progress
+    #[arg(short = 'v', long)]
+    pub verbose: bool,
 }
 
 // ─── Version ─────────────────────────────────────────────────────────────────
