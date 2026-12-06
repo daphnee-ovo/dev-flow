@@ -80,6 +80,62 @@ pub fn validate_task_file(path: &Path) -> Vec<ValidationError> {
     errors
 }
 
+/// Validate only the checklist entry that a claim will target.
+/// File-level and sibling-entry errors are intentionally left to `validate_all`.
+pub fn validate_claim_target(doc_root: &Path, target_id: &str) -> Vec<ValidationError> {
+    let Some(parsed_id) = super::item_id::parse(target_id) else {
+        return vec![];
+    };
+    let normalized_id = parsed_id.full();
+    let (subdir, active_prefix, closed_prefix) = match parsed_id.kind {
+        super::item_id::ItemKind::Task => ("task", "task_", "done_task_"),
+        super::item_id::ItemKind::Issue => ("issue", "issue_", "closed_issue_"),
+    };
+    let item_dir = doc_root.join(subdir);
+    let Ok(entries) = fs::read_dir(&item_dir) else {
+        return vec![];
+    };
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let filename = entry.file_name().to_string_lossy().to_string();
+        if !filename.ends_with(".md")
+            || !filename.starts_with(active_prefix)
+            || filename.starts_with(closed_prefix)
+        {
+            continue;
+        }
+        let Ok(content) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let lines: Vec<&str> = content.lines().collect();
+        let Some(start) = lines.iter().position(|line| {
+            super::item_id::extract_from_line(line).is_some_and(|id| id.full() == normalized_id)
+        }) else {
+            continue;
+        };
+        let end = lines[start + 1..]
+            .iter()
+            .position(|line| line.starts_with("- [ ]") || line.starts_with("- [x]"))
+            .map(|offset| start + 1 + offset)
+            .unwrap_or(lines.len());
+        let item = lines[start..end].join("\n");
+        let isolated_content = format!("---\ntitle: claim-target\nnums: 1\n---\n\n{}", item);
+
+        let mut errors = match parsed_id.kind {
+            super::item_id::ItemKind::Task => {
+                validate_task_content(&filename, &isolated_content, Some(doc_root))
+            }
+            super::item_id::ItemKind::Issue => validate_issue_content(&filename, &isolated_content),
+        };
+        // The isolated entry is parsed as item 1. Sequence correctness belongs to global validation.
+        errors.retain(|error| !error.message.to_lowercase().contains("sequence"));
+        return errors;
+    }
+
+    vec![]
+}
+
 /// Validate issue filename
 /// Valid format: issue_<YYYY-MM-DD>.md
 fn validate_issue_filename(filename: &str) -> Option<ValidationError> {

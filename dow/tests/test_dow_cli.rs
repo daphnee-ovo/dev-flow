@@ -92,6 +92,100 @@ fn claim_uses_ten_minute_default_and_allows_thirty_minute_maximum() {
 }
 
 #[test]
+fn claim_reports_unrelated_document_errors_but_validates_only_target() {
+    let dir = tempfile::tempdir().unwrap();
+    setup_claim_fixture(dir.path());
+    let branch = common::default_branch(dir.path());
+    let task_path = dir
+        .path()
+        .join(".dev-doc")
+        .join(&branch)
+        .join("task/task_2026-08-02.md");
+    let mut tasks = fs::read_to_string(&task_path).unwrap();
+    tasks.push_str(
+        "- [ ] TASK-T002: unrelated invalid task\n  - priority: INVALID\n  - done_when:\n      - missing refs\n",
+    );
+    fs::write(task_path, tasks).unwrap();
+    fs::write(
+        dir.path()
+            .join(".dev-doc")
+            .join(&branch)
+            .join("issue/issue_2026-08-02.md"),
+        "- [ ] ISSUE-I001: unrelated invalid issue\n  - severity: P1\n",
+    )
+    .unwrap();
+
+    let output = run_dow(dir.path(), &["claim", "T001"]);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("continuing with claim-target checks"));
+    assert!(stderr.contains("unrelated invalid task"));
+    assert!(stderr.contains("unrelated invalid issue"));
+    assert!(dir
+        .path()
+        .join(".dev-doc")
+        .join(branch)
+        .join("claim.lock")
+        .exists());
+}
+
+#[test]
+fn claim_blocks_when_requested_task_entry_is_invalid() {
+    let dir = tempfile::tempdir().unwrap();
+    setup_claim_fixture(dir.path());
+    let branch = common::default_branch(dir.path());
+    let task_path = dir
+        .path()
+        .join(".dev-doc")
+        .join(&branch)
+        .join("task/task_2026-08-02.md");
+    let content = fs::read_to_string(&task_path)
+        .unwrap()
+        .replace("  - refs: [\"User requested the test task\"]\n", "");
+    fs::write(task_path, content).unwrap();
+
+    let output = run_dow(dir.path(), &["claim", "T001"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("missing required field 'refs'"));
+    assert!(!dir
+        .path()
+        .join(".dev-doc")
+        .join(branch)
+        .join("claim.lock")
+        .exists());
+}
+
+#[test]
+fn claim_blocks_when_requested_issue_entry_is_invalid() {
+    let dir = tempfile::tempdir().unwrap();
+    setup_issue_claim_fixture(dir.path());
+    let branch = common::default_branch(dir.path());
+    let issue_path = dir
+        .path()
+        .join(".dev-doc")
+        .join(&branch)
+        .join("issue/issue_2026-08-02.md");
+    let content = fs::read_to_string(&issue_path)
+        .unwrap()
+        .replace("  - type: test\n", "");
+    fs::write(issue_path, content).unwrap();
+
+    let output = run_dow(dir.path(), &["claim", "I001"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("missing type field"));
+    assert!(!dir
+        .path()
+        .join(".dev-doc")
+        .join(branch)
+        .join("claim.lock")
+        .exists());
+}
+
+#[test]
 fn claim_rejects_timeout_above_thirty_minutes() {
     let dir = tempfile::tempdir().unwrap();
     setup_claim_fixture(dir.path());

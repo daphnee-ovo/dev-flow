@@ -40,8 +40,19 @@ pub fn run(args: ClaimArgs, human: bool) -> Result<i32, DowError> {
     }
 
     if !args.ids.is_empty() {
-        // Documents must be well-formed before a claim can reference them.
-        doc_validator::ensure_valid(&doc_root_path)?;
+        // Report project-wide document issues, but only the requested claim target
+        // and claim-specific rules are allowed to block this operation.
+        let document_errors = doc_validator::validate_all(&doc_root_path);
+        if !document_errors.is_empty() {
+            eprintln!(
+                "[dev-flow] Found {} document validation issue(s); continuing with claim-target checks:",
+                document_errors.len()
+            );
+            for error in &document_errors {
+                let fixable = if error.fixable { " [fixable]" } else { "" };
+                eprintln!("  - {}：{}{}", error.file, error.message, fixable);
+            }
+        }
 
         let normalized: Vec<String> = args
             .ids
@@ -80,6 +91,13 @@ pub fn run(args: ClaimArgs, human: bool) -> Result<i32, DowError> {
                 ),
                 1,
             ));
+        }
+
+        for id in &normalized {
+            let errors = doc_validator::validate_claim_target(&doc_root_path, id);
+            if !errors.is_empty() {
+                return Err(doc_validator::validation_error(&errors));
+            }
         }
 
         // Check dependencies before allowing claim
@@ -283,8 +301,6 @@ fn check_dependencies(doc_root: &std::path::Path, ids: &[String]) -> Result<(), 
         return Ok(());
     }
 
-    let all_tasks = crate::core::task::get_all_task_details(doc_root)?;
-
     // Get currently claimed task IDs (excluding the ones being claimed now)
     let currently_claimed: Vec<String> = claim::get_active_claims(doc_root)
         .into_iter()
@@ -295,24 +311,20 @@ fn check_dependencies(doc_root: &std::path::Path, ids: &[String]) -> Result<(), 
 
     for target_id in &task_ids {
         let full_id = item_id::normalize_full(target_id);
-        let target = match all_tasks.iter().find(|t| t.id == full_id) {
-            Some(t) => t,
-            None => continue,
+        let Some(target) = load_task_detail(doc_root, &full_id)? else {
+            continue;
         };
 
-        // 1. Check explicit depends_on: all must be done
-        let incomplete_deps: Vec<&str> = target
-            .depends_on
-            .iter()
-            .filter_map(|dep_id| {
-                let dep = all_tasks.iter().find(|t| t.id == *dep_id)?;
-                if dep.status != "done" {
-                    Some(dep_id.as_str())
-                } else {
-                    None
+        // 1. Check explicit dependencies by loading only the referenced tasks.
+        let mut incomplete_deps = Vec::new();
+        for dependency_id in &target.depends_on {
+            let dependency_id = item_id::normalize_full(dependency_id);
+            if let Some(dependency) = load_task_detail(doc_root, &dependency_id)? {
+                if dependency.status != "done" {
+                    incomplete_deps.push(dependency_id);
                 }
-            })
-            .collect();
+            }
+        }
 
         if !incomplete_deps.is_empty() {
             errors.push(format!(
@@ -322,7 +334,7 @@ fn check_dependencies(doc_root: &std::path::Path, ids: &[String]) -> Result<(), 
             ));
         }
 
-        // 2. Check file conflicts with currently claimed tasks
+        // 2. Check file conflicts against only the currently claimed tasks.
         let target_files: HashSet<&str> = target
             .files
             .create
@@ -338,9 +350,8 @@ fn check_dependencies(doc_root: &std::path::Path, ids: &[String]) -> Result<(), 
 
         for claimed_id in &currently_claimed {
             let claimed_full_id = item_id::normalize_full(claimed_id);
-            let claimed_task = match all_tasks.iter().find(|t| t.id == claimed_full_id) {
-                Some(t) => t,
-                None => continue,
+            let Some(claimed_task) = load_task_detail(doc_root, &claimed_full_id)? else {
+                continue;
             };
 
             if claimed_task.status == "done" {
@@ -374,6 +385,30 @@ fn check_dependencies(doc_root: &std::path::Path, ids: &[String]) -> Result<(), 
     } else {
         Err(DowError::new(errors.join("\n"), 1))
     }
+}
+
+fn load_task_detail(
+    doc_root: &std::path::Path,
+    target_id: &str,
+) -> Result<Option<crate::core::task::TaskDetail>, DowError> {
+    let task_dir = doc_root.join("task");
+    for path in crate::core::task::all_task_files_including_done(&task_dir) {
+        let content = fs::read_to_string(&path).map_err(|error| {
+            DowError::new(
+                format!("Failed to read task file {}: {}", path.display(), error),
+                1,
+            )
+        })?;
+        if !content
+            .lines()
+            .any(|line| item_id::extract_from_line(line).is_some_and(|id| id.full() == target_id))
+        {
+            continue;
+        }
+        let filename = path.file_name().unwrap_or_default().to_string_lossy();
+        return crate::core::task::parse_task_detail(&content, target_id, &filename);
+    }
+    Ok(None)
 }
 
 /// Check that issue claims have files declared (required for scope tracking)
