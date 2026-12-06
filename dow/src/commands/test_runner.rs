@@ -20,10 +20,24 @@ struct TestOutput<'a> {
 }
 
 pub fn run(args: TestArgs, human: bool) -> Result<i32, DowError> {
-    let target = args
-        .task_id
-        .map(TestTarget::Task)
-        .unwrap_or(TestTarget::Full);
+    let target = match args.task_id {
+        Some(task_id) => {
+            let Some(parsed_id) = crate::core::item_id::parse(&task_id) else {
+                return Err(DowError::new(
+                    format!("Invalid task ID: {}. Use TASK-T001 or T001.", task_id),
+                    2,
+                ));
+            };
+            if parsed_id.kind != crate::core::item_id::ItemKind::Task {
+                return Err(DowError::new(
+                    format!("{} is not a task ID; dow test requires a task ID.", task_id),
+                    2,
+                ));
+            }
+            TestTarget::Task(parsed_id.full())
+        }
+        None => TestTarget::Full,
+    };
     let result = execute_target(&target);
     print_result(&target, &result, human);
     Ok(result.summary.exit_code())

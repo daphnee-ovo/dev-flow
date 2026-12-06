@@ -681,11 +681,15 @@ fn find_task_context(task_id: &str, _project_root: &Path) -> Result<TaskTestCont
         return Err(DowError::new("task/ directory does not exist", 2));
     }
 
-    let normalized = if task_id.starts_with("TASK-") {
-        task_id.to_string()
-    } else {
-        format!("TASK-{}", task_id)
-    };
+    let parsed_id = crate::core::item_id::parse(task_id)
+        .filter(|id| id.kind == crate::core::item_id::ItemKind::Task)
+        .ok_or_else(|| {
+            DowError::new(
+                format!("Invalid task ID: {}. Use TASK-T001 or T001.", task_id),
+                2,
+            )
+        })?;
+    let normalized = parsed_id.full();
 
     let mut entries: Vec<_> = fs::read_dir(&task_dir)
         .map_err(|e| DowError::new(format!("cannot read task directory: {}", e), 2))?
@@ -702,8 +706,8 @@ fn find_task_context(task_id: &str, _project_root: &Path) -> Result<TaskTestCont
             .map_err(|e| DowError::new(format!("cannot read task file: {}", e), 2))?;
         let lines: Vec<&str> = content.lines().collect();
         for (line_number, line) in lines.iter().enumerate() {
-            if !(line.starts_with("- [ ]") || line.starts_with("- [x]"))
-                || !line.contains(&normalized)
+            if !crate::core::item_id::extract_from_line(line)
+                .is_some_and(|id| id.full() == normalized)
             {
                 continue;
             }

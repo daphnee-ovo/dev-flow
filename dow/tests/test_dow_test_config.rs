@@ -84,6 +84,84 @@ fn test_task_ci_expands_task_placeholders() {
 }
 
 #[test]
+fn task_test_aliases_share_canonical_target_and_issue() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_project(dir.path(), "");
+    fs::write(
+        dir.path().join("fail.sh"),
+        "#!/bin/sh\necho alias failure >&2\nexit 1\n",
+    )
+    .unwrap();
+    fs::write(
+        doc.join("task/task_2026-07-12_1.md"),
+        "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: alias task\n  - type: test\n  - priority: P1\n  - refs: [\"test\"]\n  - files:\n      create: []\n      modify: []\n  - test:\n      - fail.sh\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - accepts aliases\n",
+    )
+    .unwrap();
+
+    for selector in ["T1", "t001", "task-t1"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_dow"))
+            .args(["test", selector])
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "selector: {selector}");
+        let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(json["target"], "TASK-T001");
+    }
+
+    let issues = fs::read_dir(doc.join("issue"))
+        .unwrap()
+        .flatten()
+        .collect::<Vec<_>>();
+    assert_eq!(issues.len(), 1);
+    let issue = fs::read_to_string(issues[0].path()).unwrap();
+    assert_eq!(issue.matches("Test TASK-T001 fail:").count(), 1);
+    assert!(issue.contains("alias failure"));
+
+    fs::write(dir.path().join("fail.sh"), "#!/bin/sh\nexit 0\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_dow"))
+        .args(["test", "TASK-T001"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let issue = fs::read_to_string(issues[0].path()).unwrap();
+    assert!(issue.contains("- [x] ISSUE-I001"));
+}
+
+#[test]
+fn test_rejects_issue_ids_and_avoids_partial_task_id_matches() {
+    let dir = tempfile::tempdir().unwrap();
+    let doc = setup_project(dir.path(), "");
+    fs::write(
+        doc.join("task/task_2026-07-12_1.md"),
+        "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T0010: similar task\n  - type: test\n  - priority: P1\n  - refs: [\"test\"]\n  - files:\n      create: []\n      modify: []\n  - test:\n      - file:tests/task.sh\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - exact match\n",
+    )
+    .unwrap();
+
+    let issue_selector = Command::new(env!("CARGO_BIN_EXE_dow"))
+        .args(["test", "I001"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert!(!issue_selector.status.success());
+    assert!(String::from_utf8_lossy(&issue_selector.stderr).contains("not a task ID"));
+
+    let partial_match = Command::new(env!("CARGO_BIN_EXE_dow"))
+        .args(["test", "T001"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(partial_match.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&partial_match.stdout).contains("not found"),
+        "stdout: {}; stderr: {}",
+        String::from_utf8_lossy(&partial_match.stdout),
+        String::from_utf8_lossy(&partial_match.stderr)
+    );
+}
+
+#[test]
 fn test_empty_task_files_passes() {
     let dir = tempfile::tempdir().unwrap();
     let doc = setup_project(dir.path(), "");

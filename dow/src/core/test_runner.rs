@@ -155,8 +155,8 @@ fn sync_test_issue_for_target(
     status: TestRunStatus,
 ) -> Option<String> {
     let target_id = match target {
-        TestTarget::Full => "TASK-T00",
-        TestTarget::Task(id) => id.as_str(),
+        TestTarget::Full => "TASK-T00".to_string(),
+        TestTarget::Task(id) => crate::core::item_id::normalize_full(id),
     };
     let record = if status == TestRunStatus::TestFailed {
         let failures: Vec<_> = summary
@@ -206,7 +206,7 @@ fn sync_test_issue_for_target(
         None
     };
 
-    match sync_test_issue(target_id, record) {
+    match sync_test_issue(&target_id, record) {
         Ok(closed_issue) => closed_issue,
         Err(error) => {
             eprintln!("[dev-flow] failed to sync test ISSUE: {}", error);
