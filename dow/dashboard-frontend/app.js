@@ -132,13 +132,11 @@ function renderCurrentView() {
 
 // ─── Initial Load ───
 async function init() {
-  try {
-    await refreshData();
-  } catch (e) {
-    console.error('Initial data load failed:', e);
-  }
   initFromHash();
-  connectSSE();
+  await Promise.all([
+    refreshData().catch((e) => console.error('Initial data load failed:', e)),
+    Promise.resolve().then(connectSSE),
+  ]);
 }
 
 window.addEventListener('hashchange', initFromHash);
