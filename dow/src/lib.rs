@@ -42,8 +42,13 @@ pub fn run() -> i32 {
     match run_command(cli.command, human) {
         Ok(code) => code,
         Err(error) => {
+            let exit_code = if (1..=255).contains(&error.exit_code) {
+                error.exit_code
+            } else {
+                1
+            };
             eprintln!("{}", error);
-            1
+            exit_code
         }
     }
 }
