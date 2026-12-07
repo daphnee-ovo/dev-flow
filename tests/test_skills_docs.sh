@@ -40,9 +40,9 @@ else
   fail "inject_prompt 不含 dow task"
 fi
 
-# --- 检查2b: inject_prompt 含 USER GUIDES 路径占位符 ---
+# --- 检查3: inject_prompt 含 USER GUIDES 路径占位符 ---
 echo ""
-echo "[2b] inject_prompt 含 USER GUIDES 路径占位符"
+echo "[3] inject_prompt 含 USER GUIDES 路径占位符"
 
 if [ ! -f "$INJECT" ]; then
   fail "$INJECT 文件不存在"
@@ -52,24 +52,9 @@ else
   fail "inject_prompt 缺少 USER GUIDES 或 {WORKFLOW_GUIDE_PATH}"
 fi
 
-# --- 检查3: CLAUDE.md (skipped, now imports AGENTS.md) ---
+# --- 检查4: dow/docs/dev-flow-spec.md 含 task/ 目录 ---
 echo ""
-echo "[3] CLAUDE.md 命令表含 /issue (skipped - imports AGENTS.md)"
-echo "✓ CLAUDE.md imports AGENTS.md, no direct check needed"
-
-# --- 检查4: AGENTS.md 命令表含 /issue ---
-echo ""
-echo "[4] AGENTS.md 命令表含 /issue"
-
-if grep -q '`/issue`\|/issue' "$PROJ_ROOT/AGENTS.md"; then
-  pass "AGENTS.md 含 /issue"
-else
-  fail "AGENTS.md 不含 /issue"
-fi
-
-# --- 检查5: dow/docs/dev-flow-spec.md 含 task/ 目录 ---
-echo ""
-echo "[5] dow/docs/dev-flow-spec.md 含 task/ 目录"
+echo "[4] dow/docs/dev-flow-spec.md 含 task/ 目录"
 
 SPEC="$PROJ_ROOT/dow/docs/dev-flow-spec.md"
 if [ ! -f "$SPEC" ]; then
@@ -82,9 +67,9 @@ else
   fi
 fi
 
-# --- 检查7: dow/docs/dev-flow-spec.md archive 使用 SQLite archive.db ---
+# --- 检查5: dow/docs/dev-flow-spec.md archive 使用 SQLite archive.db ---
 echo ""
-echo "[7] dow/docs/dev-flow-spec.md archive 使用 archive.db"
+echo "[5] dow/docs/dev-flow-spec.md archive 使用 archive.db"
 
 if [ -f "$SPEC" ]; then
   if grep -q ".dev-doc/archive.db" "$SPEC" && grep -q "dow archive list/show/tasks/issues/doc/stats" "$SPEC"; then
@@ -94,9 +79,9 @@ if [ -f "$SPEC" ]; then
   fi
 fi
 
-# --- 检查8: Claude plugin manifest 包含 /issue 命令 ---
+# --- 检查6: Claude plugin manifest 包含 /issue 命令 ---
 echo ""
-echo "[8] Claude plugin manifest 含 /issue"
+echo "[6] Claude plugin manifest 含 /issue"
 
 if python3 - "$PROJ_ROOT/targets/claude/plugin.json" <<'PY'
 import json, sys

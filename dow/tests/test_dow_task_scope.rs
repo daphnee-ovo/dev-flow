@@ -250,7 +250,7 @@ fn task_test_runs_declared_command_directly() {
 }
 
 #[test]
-fn failing_command_creates_no_issue_but_fails_the_run() {
+fn failing_command_creates_issue_and_fails_the_run() {
     let dir = tempfile::tempdir().unwrap();
     let doc = setup_project(dir.path());
     write_task(
@@ -330,13 +330,32 @@ fn test_command_entry_does_not_widen_guard_write_scope() {
     let doc = setup_project(dir.path());
     write_task(
         &doc,
-        "- [ ] TASK-T001: guard scope\n  - type: feat\n  - priority: P1\n  - refs: [\"user-request\"]\n  - files:\n      create: []\n      modify: [src/lib.rs]\n  - test:\n      - cccccccccccccccccccc\n      - bash tests/test_shell.sh\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - done\n",
+        "- [ ] TASK-T001: guard scope\n  - type: feat\n  - priority: P1\n  - refs: [\"user-request\"]\n  - files:\n      create: []\n      modify: [src/lib.rs]\n  - test:\n      - tests/integration_test.rs\n      - bash tests/test_shell.sh\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - done\n",
     );
-    // Sanity: the task parses the command entries as commands.
-    let output = run_dow(dir.path(), &["show", "T001", "-v"]);
-    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(
-        json["test"],
-        serde_json::json!(["cccccccccccccccccccc", "bash tests/test_shell.sh"])
+
+    let claim = run_dow(dir.path(), &["claim", "T001"]);
+    assert!(
+        claim.status.success(),
+        "claim failed: {}",
+        String::from_utf8_lossy(&claim.stderr)
+    );
+
+    for path in ["src/lib.rs", "tests/integration_test.rs"] {
+        let output = run_dow(dir.path(), &["hooks", "guard", path]);
+        assert!(output.status.success());
+        assert!(
+            output.stdout.is_empty(),
+            "declared path {path} was blocked: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+
+    let output = run_dow(dir.path(), &["hooks", "guard", "tests/test_shell.sh"]);
+    assert!(output.status.success());
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("deny"), "expected deny output: {stdout}");
+    assert!(
+        stdout.contains("outside claimed task"),
+        "expected scope violation: {stdout}"
     );
 }

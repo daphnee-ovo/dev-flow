@@ -590,7 +590,12 @@ fn test_task_create_no_input_exits_2() {
         .output()
         .unwrap();
 
-    assert!(!output.status.success());
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("no task input provided"),
+        "unexpected error: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[test]

@@ -79,21 +79,6 @@ else
   echo "✓ Has Examples section"
 fi
 
-# Check specific example cases
-EXAMPLES=(
-  "Add a log line"
-  "export CSV"
-  "Redis"
-)
-
-for example in "${EXAMPLES[@]}"; do
-  if grep -qi "$example" "$INJECT_FILE"; then
-    echo "✓ Has example for '$example'"
-  else
-    echo "⚠ Warning: Missing example for '$example' (not critical)"
-  fi
-done
-
 # Verify content is in English
 echo ""
 echo "--- Checking content language ---"
@@ -114,12 +99,6 @@ elif grep -q "Never enter TEST or launch the TEST agent without an explicit user
 else
   echo "❌ FAIL: Missing explicit TEST agent gate"
   FAILED=1
-fi
-
-if grep -q 'Task-scoped verification' "$INJECT_FILE" || grep -q 'dow test TASK-ID.*never launches' "$INJECT_FILE"; then
-  echo "✓ Task-scoped verification does not launch the TEST agent"
-else
-  echo "⚠ SKIP: Task-scoped TEST agent exclusion (non-critical)"
 fi
 
 POST_WRITE_FILE="dow/src/hooks/post_write.rs"

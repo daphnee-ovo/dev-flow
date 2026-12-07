@@ -68,23 +68,6 @@ fn test_context_includes_branch_field() {
 }
 
 #[test]
-fn test_context_doc_root_matches_branch() {
-    let dir = create_test_dir();
-    setup_branch_env(&dir);
-    let branch = default_branch(&dir);
-
-    let output = Command::new(env!("CARGO_BIN_EXE_dow"))
-        .args(["hooks", "context"])
-        .current_dir(&dir)
-        .output()
-        .unwrap();
-
-    let json: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    // doc_root removed from output; verify branch is correct instead
-    assert_eq!(json["branch"], branch);
-}
-
-#[test]
 fn test_context_codex_hook_wraps_context_json() {
     let dir = create_test_dir();
     setup_branch_env(&dir);
@@ -143,7 +126,8 @@ fn test_guard_allows_current_branch_write() {
     setup_branch_env(&dir);
     let branch = default_branch(&dir);
 
-    let file = format!(".dev-doc/{}/task/task_01.md", branch);
+    let file = format!(".dev-doc/{}/SPEC.md", branch);
+    fs::write(dir.join(&file), "# Spec\n").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_dow"))
         .args(["hooks", "guard", &file])
         .current_dir(&dir)
@@ -151,6 +135,11 @@ fn test_guard_allows_current_branch_write() {
         .unwrap();
 
     assert!(output.status.success());
+    assert!(
+        output.stdout.is_empty(),
+        "current branch write was blocked: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
 }
 
 #[test]
@@ -203,18 +192,22 @@ fn test_new_branch_inherits_project_name() {
 }
 
 #[test]
-fn test_guard_allows_non_devdoc_files() {
+fn test_guard_allows_docs_files_in_dev() {
     let dir = create_test_dir();
     setup_branch_env(&dir);
 
-    // 非 .dev-doc 非代码文件不受分支隔离限制
     let output = Command::new(env!("CARGO_BIN_EXE_dow"))
-        .args(["hooks", "guard", "README.md"])
+        .args(["hooks", "guard", "docs/README.md"])
         .current_dir(&dir)
         .output()
         .unwrap();
 
     assert!(output.status.success());
+    assert!(
+        output.stdout.is_empty(),
+        "DEV docs write was blocked: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
 }
 
 #[test]
@@ -254,19 +247,68 @@ fn test_guard_allows_bash_redirect_current_branch() {
     let dir = create_test_dir();
     setup_branch_env(&dir);
     let branch = default_branch(&dir);
+    let spec = format!(".dev-doc/{}/SPEC.md", branch);
+    fs::write(dir.join(&spec), "# Spec\n").unwrap();
 
-    let cmd = format!(
-        r#"{{"command":"echo x > .dev-doc/{}/task/new.md"}}"#,
-        branch
-    );
+    let tool_input = serde_json::json!({
+        "tool_name": "Bash",
+        "tool_input": {"command": format!("echo x > {spec}")}
+    });
     let output = Command::new(env!("CARGO_BIN_EXE_dow"))
         .args(["hooks", "guard"])
-        .env("TOOL_INPUT", &cmd)
+        .env("TOOL_INPUT", tool_input.to_string())
         .current_dir(&dir)
         .output()
         .unwrap();
 
     assert!(output.status.success());
+    assert!(
+        output.stdout.is_empty(),
+        "current branch Bash redirect was blocked: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+#[test]
+fn test_guard_allows_bash_redirect_within_claimed_task_scope() {
+    let dir = create_test_dir();
+    setup_branch_env(&dir);
+    let branch = default_branch(&dir);
+    let doc = dir.join(".dev-doc").join(&branch);
+    fs::write(
+        doc.join("task/task_2026-05-26.md"),
+        "---\ntitle: TASK - branch\nnums: 1\n---\n\n- [ ] TASK-T001: active work\n  - priority: P1\n  - refs: [\"User requested the test task\"]\n  - files:\n      modify: [src/main.rs]\n  - done_when:\n      - work is finished\n",
+    )
+    .unwrap();
+
+    let claim = Command::new(env!("CARGO_BIN_EXE_dow"))
+        .args(["claim", "T001"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(
+        claim.status.success(),
+        "claim failed: {}",
+        String::from_utf8_lossy(&claim.stderr)
+    );
+
+    let tool_input = serde_json::json!({
+        "tool_name": "Bash",
+        "tool_input": {"command": "echo x > src/main.rs"}
+    });
+    let output = Command::new(env!("CARGO_BIN_EXE_dow"))
+        .args(["hooks", "guard"])
+        .env("TOOL_INPUT", tool_input.to_string())
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+
+    assert!(output.status.success());
+    assert!(
+        output.stdout.is_empty(),
+        "in-scope Bash redirect was blocked: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
 }
 
 #[test]

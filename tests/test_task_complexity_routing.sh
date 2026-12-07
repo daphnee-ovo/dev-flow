@@ -70,25 +70,6 @@ else
   echo "✓ Has convergence criteria"
 fi
 
-# Check for complexity signals
-echo ""
-echo "--- Checking complexity signals ---"
-SIGNALS=(
-  "multi-module"
-  "cross-dependencies"
-  "interfaces not"
-  "shared state"
-  "circular dependencies"
-)
-
-for signal in "${SIGNALS[@]}"; do
-  if grep -qiE "$signal" "$TASK_CMD"; then
-    echo "✓ Mentions '$signal' complexity signal"
-  else
-    echo "⚠ Warning: Missing '$signal' complexity signal (not critical)"
-  fi
-done
-
 if [[ $FAILED -eq 0 ]]; then
   echo ""
   echo "✅ All task complexity routing tests PASSED"

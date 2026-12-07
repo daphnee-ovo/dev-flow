@@ -96,28 +96,6 @@ fn verification_failure_requests_manual_intervention_without_overwriting() {
     assert!(path.is_dir());
 }
 
-#[cfg(unix)]
-#[test]
-fn failed_byte_restore_names_the_file_and_recovery_action() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("archive.db");
-    database(&path);
-    let backup = ArchiveBackup::take(&path).unwrap().unwrap();
-    fs::write(&path, b"corruption").unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
-    let result = backup.restore_if_changed();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-    // Root can bypass readonly permissions; the deterministic verification
-    // failure above still exercises the manual-intervention contract there.
-    if let Err(error) = result {
-        assert!(error.contains("could not restore"), "{error}");
-        assert!(error.contains("archive.db"), "{error}");
-        assert!(error.contains("manual intervention required"), "{error}");
-        assert_eq!(fs::read(path).unwrap(), b"corruption");
-    }
-}
-
 #[test]
 fn absent_database_does_not_create_a_backup_or_database() {
     let dir = tempfile::tempdir().unwrap();

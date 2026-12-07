@@ -65,27 +65,54 @@ fn run_dow(dir: &Path, args: &[&str]) -> std::process::Output {
 fn iterate_preview_excludes_devdoc_when_gitignored() {
     let dir = tempfile::tempdir().unwrap();
     setup_iterate_env(dir.path(), true);
+    fs::write(
+        dir.path().join(".gitignore"),
+        ".dev-doc/\n# pending tracked change\n",
+    )
+    .unwrap();
 
     let output = run_dow(
         dir.path(),
         &["iterate", "--topic", "test", "--type", "feat"],
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "iterate preview failed: stdout={}, stderr={}",
+        stdout,
+        stderr
+    );
 
-    // preview 输出不应包含 .dev-doc/ 路径在 commit_files 中
-    let json: serde_json::Value = serde_json::from_str(&stdout).unwrap_or_default();
+    let json_start = stdout
+        .find('{')
+        .unwrap_or_else(|| panic!("iterate preview did not output JSON: {stdout}"));
+    let json: serde_json::Value = serde_json::from_str(&stdout[json_start..])
+        .unwrap_or_else(|error| panic!("JSON parse failed: {error}; stdout={stdout}"));
     let commit_files = json["commit_files"]
         .as_array()
-        .map(|a| a.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>())
-        .unwrap_or_default();
+        .unwrap_or_else(|| panic!("commit_files must be an array: {json}"));
+    let commit_files: Vec<&str> = commit_files
+        .iter()
+        .map(|value| {
+            value
+                .as_str()
+                .unwrap_or_else(|| panic!("commit_files entries must be strings: {json}"))
+        })
+        .collect();
 
-    for f in &commit_files {
-        assert!(
-            !f.starts_with(".dev-doc/"),
-            "commit_files should not contain .dev-doc/ paths when gitignored, found: {}",
-            f
-        );
-    }
+    assert!(
+        commit_files.contains(&".gitignore"),
+        "tracked non-.dev-doc change missing from commit_files: {:?}",
+        commit_files
+    );
+    assert!(
+        commit_files
+            .iter()
+            .all(|file| !file.starts_with(".dev-doc/")),
+        "gitignored .dev-doc path found in commit_files: {:?}",
+        commit_files
+    );
 }
 
 #[test]
