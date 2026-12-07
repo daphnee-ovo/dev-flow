@@ -9,7 +9,6 @@ use crate::core::doc_root;
 use crate::error::DowError;
 use std::fs;
 
-
 pub fn run(command: BrainstormCommands, _human: bool) -> Result<i32, DowError> {
     match command {
         BrainstormCommands::Create => create(),
@@ -73,4 +72,3 @@ fn brainstorm_template() -> String {
 "#
     .to_string()
 }
-

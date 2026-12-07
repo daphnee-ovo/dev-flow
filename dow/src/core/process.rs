@@ -84,9 +84,22 @@ fn is_shell_process(pid: u32) -> bool {
     };
 
     let shell_names: &[&str] = &[
-        "sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "ash",
+        "sh",
+        "bash",
+        "zsh",
+        "fish",
+        "dash",
+        "ksh",
+        "csh",
+        "tcsh",
+        "ash",
         // Windows shells
-        "cmd", "cmd.exe", "powershell", "powershell.exe", "pwsh", "pwsh.exe",
+        "cmd",
+        "cmd.exe",
+        "powershell",
+        "powershell.exe",
+        "pwsh",
+        "pwsh.exe",
     ];
 
     let lower = name.to_lowercase();
@@ -133,10 +146,7 @@ mod platform {
         if !output.status.success() {
             return None;
         }
-        String::from_utf8_lossy(&output.stdout)
-            .trim()
-            .parse()
-            .ok()
+        String::from_utf8_lossy(&output.stdout).trim().parse().ok()
     }
 
     pub fn get_process_name(pid: u32) -> Option<String> {
@@ -211,17 +221,9 @@ mod platform {
             if Process32FirstW(snapshot, &mut entry) != 0 {
                 loop {
                     if entry.th32ProcessID == pid {
-                        let len = entry
-                            .szExeFile
-                            .iter()
-                            .position(|&c| c == 0)
-                            .unwrap_or(260);
+                        let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(260);
                         let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
-                        let basename = name
-                            .rsplit('\\')
-                            .next()
-                            .unwrap_or(&name)
-                            .to_string();
+                        let basename = name.rsplit('\\').next().unwrap_or(&name).to_string();
                         result = Some((entry.th32ParentProcessID, basename));
                         break;
                     }
@@ -249,11 +251,7 @@ mod platform {
         const STILL_ACTIVE: u32 = 259;
 
         extern "system" {
-            fn OpenProcess(
-                dwDesiredAccess: u32,
-                bInheritHandles: i32,
-                dwProcessId: u32,
-            ) -> isize;
+            fn OpenProcess(dwDesiredAccess: u32, bInheritHandles: i32, dwProcessId: u32) -> isize;
             fn GetExitCodeProcess(hProcess: isize, lpExitCode: *mut u32) -> i32;
             fn CloseHandle(hObject: isize) -> i32;
         }
@@ -264,8 +262,8 @@ mod platform {
                 return false;
             }
             let mut exit_code: u32 = 0;
-            let alive = GetExitCodeProcess(handle, &mut exit_code) != 0
-                && exit_code == STILL_ACTIVE;
+            let alive =
+                GetExitCodeProcess(handle, &mut exit_code) != 0 && exit_code == STILL_ACTIVE;
             CloseHandle(handle);
             alive
         }

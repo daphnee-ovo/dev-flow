@@ -252,8 +252,8 @@ fn exit_audit_mode(status_file: &Path, mode: &str, codex_hook: bool) {
     emit_message(
         codex_hook,
         format!(
-        "[dev-flow] All issues closed, automatically exiting audit mode (restoring to: {})",
-        original_mode
+            "[dev-flow] All issues closed, automatically exiting audit mode (restoring to: {})",
+            original_mode
         ),
     );
 }
@@ -289,8 +289,8 @@ fn check_persistent_docs_reminder(changed_file: &str, status_file: &Path, codex_
 
     let changed_count = match output {
         Ok(o) => String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .filter(|l| !l.starts_with(".dev-doc/") && !l.starts_with("docs/") && *l != "README.md")
+            .lines()
+            .filter(|l| !l.starts_with(".dev-doc/") && !l.starts_with("docs/") && *l != "README.md")
             .count(),
         Err(_) => return,
     };

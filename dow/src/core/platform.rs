@@ -11,15 +11,15 @@ use std::path::{Path, PathBuf};
 pub fn config_dir() -> PathBuf {
     if cfg!(target_os = "windows") {
         let base = env::var("APPDATA").unwrap_or_else(|_| {
-                let home = env::var("USERPROFILE").unwrap_or_else(|_| ".".to_string());
-                format!("{}\\AppData\\Roaming", home)
-            });
+            let home = env::var("USERPROFILE").unwrap_or_else(|_| ".".to_string());
+            format!("{}\\AppData\\Roaming", home)
+        });
         PathBuf::from(base).join("dow")
     } else {
         let base = env::var("XDG_CONFIG_HOME").unwrap_or_else(|_| {
-                let home = env::var("HOME").unwrap_or_else(|_| ".".to_string());
-                format!("{}/.config", home)
-            });
+            let home = env::var("HOME").unwrap_or_else(|_| ".".to_string());
+            format!("{}/.config", home)
+        });
         PathBuf::from(base).join("dow")
     }
 }
@@ -27,15 +27,15 @@ pub fn config_dir() -> PathBuf {
 pub fn data_dir() -> PathBuf {
     if cfg!(target_os = "windows") {
         let base = env::var("LOCALAPPDATA").unwrap_or_else(|_| {
-                let home = env::var("USERPROFILE").unwrap_or_else(|_| ".".to_string());
-                format!("{}\\AppData\\Local", home)
-            });
+            let home = env::var("USERPROFILE").unwrap_or_else(|_| ".".to_string());
+            format!("{}\\AppData\\Local", home)
+        });
         PathBuf::from(base).join("dow")
     } else {
         let base = env::var("XDG_DATA_HOME").unwrap_or_else(|_| {
-                let home = env::var("HOME").unwrap_or_else(|_| ".".to_string());
-                format!("{}/.local/share", home)
-            });
+            let home = env::var("HOME").unwrap_or_else(|_| ".".to_string());
+            format!("{}/.local/share", home)
+        });
         PathBuf::from(base).join("dow")
     }
 }
@@ -95,7 +95,12 @@ pub fn agent_plugin_dir(agent: &str) -> Option<PathBuf> {
         "claude" => Some(home.join(".claude").join("plugins").join("dev-flow")),
         "codex" => Some(home.join(".codex").join("plugins").join("dev-flow")),
         "kiro" => Some(home.join(".kiro").join("skills")),
-        "pi" => Some(home.join(".pi").join("agent").join("extensions").join("dev-flow")),
+        "pi" => Some(
+            home.join(".pi")
+                .join("agent")
+                .join("extensions")
+                .join("dev-flow"),
+        ),
         _ => None,
     }
 }

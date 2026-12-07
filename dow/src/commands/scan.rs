@@ -292,10 +292,10 @@ fn count_files() -> usize {
 
 fn read_readme_first() -> Option<String> {
     fs::read_to_string("README.md").ok().and_then(|c| {
-            c.lines()
-                .find(|l| !l.trim().is_empty())
-                .map(|l| l.to_string())
-        })
+        c.lines()
+            .find(|l| !l.trim().is_empty())
+            .map(|l| l.to_string())
+    })
 }
 
 fn detect_git() -> GitInfo {

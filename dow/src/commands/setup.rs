@@ -255,7 +255,10 @@ fn register_pi_extension(plugin_dir: &Path) -> Result<(), String> {
         let home = std::env::var("HOME")
             .or_else(|_| std::env::var("USERPROFILE"))
             .unwrap_or_else(|_| ".".to_string());
-        let skills_dst = PathBuf::from(&home).join(".pi").join("agent").join("skills");
+        let skills_dst = PathBuf::from(&home)
+            .join(".pi")
+            .join("agent")
+            .join("skills");
         fs::create_dir_all(&skills_dst)
             .map_err(|e| format!("Failed to create Pi skills directory: {}", e))?;
         if let Ok(entries) = fs::read_dir(&skills_src) {

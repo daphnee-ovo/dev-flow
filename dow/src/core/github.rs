@@ -170,10 +170,10 @@ pub fn self_replace_binary(new_binary: &Path) -> Result<(), String> {
     }
 
     fs::copy(new_binary, &current_exe).map_err(|e| {
-            // Restore backup
-            let _ = fs::rename(&backup, &current_exe);
-            format!("Failed to replace binary: {}", e)
-        })?;
+        // Restore backup
+        let _ = fs::rename(&backup, &current_exe);
+        format!("Failed to replace binary: {}", e)
+    })?;
 
     let _ = fs::remove_file(&backup);
 

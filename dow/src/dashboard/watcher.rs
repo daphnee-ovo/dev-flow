@@ -32,11 +32,7 @@ pub fn spawn_watcher(
     Ok(debouncer)
 }
 
-fn broadcast_update(
-    doc_root: &Path,
-    events: &[DebouncedEvent],
-    tx: &broadcast::Sender<()>,
-) {
+fn broadcast_update(doc_root: &Path, events: &[DebouncedEvent], tx: &broadcast::Sender<()>) {
     if events.is_empty() {
         return;
     }

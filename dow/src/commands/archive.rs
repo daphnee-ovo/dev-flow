@@ -155,19 +155,19 @@ fn run_show(version: &str, human: bool) -> Result<i32, DowError> {
             tasks: tasks
                 .iter()
                 .map(|t| TaskBrief {
-                task_id: t.task_id.clone(),
-                title: t.title.clone(),
-                priority: t.priority.clone(),
-                completed: t.completed,
+                    task_id: t.task_id.clone(),
+                    title: t.title.clone(),
+                    priority: t.priority.clone(),
+                    completed: t.completed,
                 })
                 .collect(),
             issues: issues
                 .iter()
                 .map(|i| IssueBrief {
-                issue_id: i.issue_id.clone(),
-                title: i.title.clone(),
-                severity: i.severity.clone(),
-                resolved: i.resolved,
+                    issue_id: i.issue_id.clone(),
+                    title: i.title.clone(),
+                    severity: i.severity.clone(),
+                    resolved: i.resolved,
                 })
                 .collect(),
             has_prd,
@@ -198,10 +198,10 @@ fn run_tasks(version: Option<&str>, priority: Option<&str>, human: bool) -> Resu
         let briefs: Vec<TaskBrief> = tasks
             .iter()
             .map(|t| TaskBrief {
-            task_id: t.task_id.clone(),
-            title: t.title.clone(),
-            priority: t.priority.clone(),
-            completed: t.completed,
+                task_id: t.task_id.clone(),
+                title: t.title.clone(),
+                priority: t.priority.clone(),
+                completed: t.completed,
             })
             .collect();
         output::print_json(&briefs);
@@ -227,10 +227,10 @@ fn run_issues(version: Option<&str>, severity: Option<&str>, human: bool) -> Res
         let briefs: Vec<IssueBrief> = issues
             .iter()
             .map(|i| IssueBrief {
-            issue_id: i.issue_id.clone(),
-            title: i.title.clone(),
-            severity: i.severity.clone(),
-            resolved: i.resolved,
+                issue_id: i.issue_id.clone(),
+                title: i.title.clone(),
+                severity: i.severity.clone(),
+                resolved: i.resolved,
             })
             .collect();
         output::print_json(&briefs);
