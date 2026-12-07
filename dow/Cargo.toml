@@ -11,6 +11,10 @@ keywords = ["dev-flow", "workflow", "agents", "project-management", "cli"]
 categories = ["command-line-utilities", "development-tools"]
 readme = "../README.md"
 
+[lib]
+name = "dev_flow"
+path = "src/lib.rs"
+
 [[bin]]
 name = "dow"
 path = "src/main.rs"

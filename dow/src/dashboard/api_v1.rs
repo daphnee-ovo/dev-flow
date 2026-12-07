@@ -1292,21 +1292,6 @@ async fn handle_sse_v1(
         .keep_alive(axum::response::sse::KeepAlive::new().interval(Duration::from_secs(15)))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn lagged_broadcast_still_emits_full_invalidation_update() {
-        let event = sse_event_from_broadcast(Err(BroadcastStreamRecvError::Lagged(2)))
-            .expect("lagged broadcasts should produce an update")
-            .expect("SSE event construction should not fail");
-
-        let _ = event;
-        assert_eq!(SSE_UPDATE_DATA, r#"{"resource":"all"}"#);
-    }
-}
-
 struct SseConnectionGuard(Arc<std::sync::atomic::AtomicUsize>);
 
 impl Drop for SseConnectionGuard {

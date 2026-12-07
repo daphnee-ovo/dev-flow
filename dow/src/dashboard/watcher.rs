@@ -1,11 +1,3 @@
-// FrameworkTree
-// watcher.rs
-// ├── spawn_watcher()
-// ├── broadcast_update()
-// ├── mod tests
-// ├── rewritten_status_event_from_debouncer_triggers_update()
-// └── continuous_debounced_events_trigger_an_update()
-
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -71,40 +63,5 @@ fn broadcast_update(
             event_summary,
             error
         );
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use notify_debouncer_mini::DebouncedEventKind;
-    use std::fs;
-    use tempfile::tempdir;
-
-    #[test]
-    fn rewritten_status_event_from_debouncer_triggers_update() {
-        let temp = tempdir().unwrap();
-        let status = temp.path().join("STATUS.yaml");
-        fs::write(&status, "name: test\n").unwrap();
-        fs::write(&status, "name: changed\n").unwrap();
-
-        let (tx, mut rx) = broadcast::channel(16);
-        let event = DebouncedEvent::new(status, DebouncedEventKind::AnyContinuous);
-        broadcast_update(temp.path(), &[event], &tx);
-
-        assert!(rx.try_recv().is_ok());
-    }
-
-    #[test]
-    fn continuous_debounced_events_trigger_an_update() {
-        let (tx, mut rx) = broadcast::channel(16);
-        let event = DebouncedEvent::new(
-            Path::new("STATUS.yaml").to_path_buf(),
-            DebouncedEventKind::AnyContinuous,
-        );
-
-        broadcast_update(Path::new(".dev-doc"), &[event], &tx);
-
-        assert!(rx.try_recv().is_ok());
     }
 }

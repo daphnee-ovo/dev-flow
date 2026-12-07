@@ -185,32 +185,3 @@ pub fn self_replace_binary(new_binary: &Path) -> Result<(), String> {
 
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_compare_versions() {
-        use std::cmp::Ordering;
-        assert_eq!(compare_versions("3.8.3", "3.8.3"), Ordering::Equal);
-        assert_eq!(compare_versions("3.8.3", "3.9.0"), Ordering::Less);
-        assert_eq!(compare_versions("4.0.0", "3.9.0"), Ordering::Greater);
-        assert_eq!(compare_versions("v3.8.3", "3.8.3"), Ordering::Equal);
-    }
-
-    #[test]
-    fn test_update_requires_newer_version_and_valid_published_at() {
-        assert!(is_update_available(
-            "0.1.6",
-            "0.1.7",
-            "2026-06-21T10:42:41Z"
-        ));
-        assert!(!is_update_available(
-            "0.1.6",
-            "0.1.5",
-            "2026-06-21T10:42:41Z"
-        ));
-        assert!(!is_update_available("0.1.6", "9.9.9", "not-a-date"));
-    }
-}

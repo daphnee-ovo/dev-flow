@@ -40,14 +40,15 @@ fn stderr_of(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).to_string()
 }
 
-/// Every validating command must produce the shared message verbatim.
+/// Commands that require full-document validation must produce the shared
+/// message verbatim. `claim` is intentionally excluded because it validates
+/// only the requested target and reports unrelated document errors separately.
 #[test]
-fn validation_failure_is_identical_across_commands() {
+fn full_validation_failure_is_identical_across_commands() {
     let dir = tempfile::tempdir().unwrap();
     broken_project(dir.path());
 
     let outputs = [
-        run_dow(dir.path(), &["claim", "T001"]),
         run_dow(dir.path(), &["issue", "list"]),
         run_dow(dir.path(), &["status", "set", "--phase", "DEV"]),
         run_dow(
@@ -111,4 +112,30 @@ fn validation_passes_for_well_formed_documents() {
 
     let issue_list = run_dow(dir.path(), &["issue", "list"]);
     assert!(issue_list.status.success(), "{}", stderr_of(&issue_list));
+}
+
+#[test]
+fn doctor_reports_an_unclosed_frontmatter_block_as_invalid() {
+    let dir = tempfile::tempdir().unwrap();
+    common::git_init_with_commit(dir.path());
+    common::setup_dev_doc(dir.path(), "DEV", "fast");
+    let branch = common::default_branch(dir.path());
+    fs::write(
+        dir.path()
+            .join(".dev-doc")
+            .join(branch)
+            .join("issue/issue_2026-01-01.md"),
+        "---\nnums: 1\nthis never closes\n- [ ] ISSUE-I001: broken\n",
+    )
+    .unwrap();
+
+    let output = run_dow(dir.path(), &["doctor"]);
+    assert!(!output.status.success());
+    let report = String::from_utf8_lossy(&output.stdout);
+    assert!(report.contains("frontmatter"), "report: {report}");
+    assert!(report.contains("issue_2026-01-01.md"), "report: {report}");
+    assert!(
+        !report.contains("missing required field"),
+        "an unclosed frontmatter block must not be misreported: {report}"
+    );
 }
