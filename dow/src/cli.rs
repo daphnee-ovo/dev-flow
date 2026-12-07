@@ -452,7 +452,7 @@ pub struct IterateArgs {
     pub files: Vec<String>,
 
     /// bump type (default patch, create tag when explicitly specifying minor/major)
-    #[arg(short = 'v', long, default_value = "patch")]
+    #[arg(long, default_value = "patch")]
     pub bump: String,
 
     /// Force tag for this patch
