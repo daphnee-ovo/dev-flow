@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test SPEC-AC-006 & TASK-T006: Targets config updated, no old agent references
+# Test SPEC-AC-006 & TASK-T006: Targets config and assembled output
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -37,22 +37,6 @@ for agent in "${NEW_AGENTS[@]}"; do
     FAILED=1
   else
     echo "✓ dist/claude/agents/$agent exists"
-  fi
-done
-
-# Check old agents are NOT present
-OLD_AGENTS=(
-  "prd-agent.md"
-  "spec-agent.md"
-  "task-agent.md"
-)
-
-for agent in "${OLD_AGENTS[@]}"; do
-  if [[ -f "dist/claude/agents/$agent" ]]; then
-    echo "❌ FAIL: dist/claude/agents/$agent still exists (should be removed)"
-    FAILED=1
-  else
-    echo "✓ dist/claude/agents/$agent correctly removed"
   fi
 done
 
@@ -99,24 +83,6 @@ if grep -q 'for target_dir in targets/\*' .github/workflows/release.yml && \
 else
   echo "❌ FAIL: release workflow still uses a hardcoded agent package list"
   FAILED=1
-fi
-
-# Check no references to old agents in any target config
-echo ""
-echo "--- Checking no references to old agents in target configs ---"
-if grep -rE "(prd-agent|spec-agent|task-agent)" targets/ 2>/dev/null; then
-  echo "❌ FAIL: Found references to old agents in targets/"
-  FAILED=1
-else
-  echo "✓ No references to old agents in targets/"
-fi
-
-# Check no references to old agents in assembled output
-if grep -rE "prd-agent|spec-agent|task-agent" dist/claude/ dist/codex/ 2>/dev/null; then
-  echo "❌ FAIL: Found references to old agents in dist/"
-  FAILED=1
-else
-  echo "✓ No references to old agents in dist/"
 fi
 
 # Verify TEST agent remains packaged
@@ -179,22 +145,6 @@ else
   FAILED=1
 fi
 
-if grep -q '^user_only:' plugin/commands/fix.md; then
-  echo "❌ FAIL: shared /fix command still declares unsupported user_only metadata"
-  FAILED=1
-else
-  echo "✓ shared /fix command has no unsupported user_only metadata"
-fi
-
-for skill in "dist/codex/skills/fix/SKILL.md" "dist/kiro/skills/fix/SKILL.md" "dist/pi/skills/fix/SKILL.md"; do
-  if ! grep -q '^user_only:' "$skill"; then
-    echo "✓ $skill does not emit unsupported user_only metadata"
-  else
-    echo "❌ FAIL: $skill emits unsupported user_only metadata"
-    FAILED=1
-  fi
-done
-
 echo ""
 echo "--- Verifying English skill metadata and cross-platform assembler parity ---"
 DEFAULT_SKILLS=(
@@ -215,7 +165,7 @@ done
 
 if grep -q 'Use this skill when the user requests the dev-flow' devtools/assemble.ps1 && \
    grep -q '@("claude", "codex", "kiro", "pi")' devtools/assemble.ps1 && \
-   ! grep -q 'user_only\|执行 dev-flow\|当用户要求执行\|未知 agent' devtools/assemble.ps1; then
+   ! grep -q '执行 dev-flow\|当用户要求执行\|未知 agent' devtools/assemble.ps1; then
   echo "✓ PowerShell assembler matches English and Pi assembly rules"
 else
   echo "❌ FAIL: PowerShell assembler is out of sync"

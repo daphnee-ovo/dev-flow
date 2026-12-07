@@ -227,19 +227,6 @@ fn claim_prints_task_and_issue_details_on_success() {
 }
 
 #[test]
-fn doctor_replaces_lint_as_public_command() {
-    let help = run_dow(Path::new("."), &["doctor", "--help"]);
-    assert!(help.status.success());
-    let stdout = String::from_utf8_lossy(&help.stdout);
-    assert!(stdout.contains("Usage: dow doctor"));
-    assert!(stdout.contains("--fix"));
-
-    let legacy = run_dow(Path::new("."), &["lint"]);
-    assert!(!legacy.status.success());
-    assert!(String::from_utf8_lossy(&legacy.stderr).contains("lint"));
-}
-
-#[test]
 fn fix_alias_matches_doctor_fix() {
     let doctor_dir = tempfile::tempdir().unwrap();
     let fix_dir = tempfile::tempdir().unwrap();

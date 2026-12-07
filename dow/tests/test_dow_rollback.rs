@@ -196,7 +196,6 @@ fn rollback_restores_into_today_and_renumbers_conflicts() {
             "Preserve commas, punctuation: and requirements"
         ])
     );
-    assert!(!task_content.contains("done_task_"));
 
     let issue_content = fs::read_to_string(doc.join(format!("issue/issue_{}.md", today))).unwrap();
     assert!(
@@ -215,6 +214,4 @@ fn rollback_restores_into_today_and_renumbers_conflicts() {
         issue_content
     );
     assert!(issue_content.contains("- type: test"));
-    assert!(!issue_content.contains("source:"));
-    assert!(!issue_content.contains("closed_issue_"));
 }

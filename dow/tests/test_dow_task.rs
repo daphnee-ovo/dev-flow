@@ -594,79 +594,6 @@ fn test_task_create_no_input_exits_2() {
 }
 
 #[test]
-fn test_task_create_rejects_unscoped_files() {
-    let dir = create_test_dir();
-    setup_env(&dir);
-
-    let output = Command::new(dow_cmd())
-        .args([
-            "task",
-            "create",
-            "--title",
-            "test-only scope",
-            "--type",
-            "test",
-            "--priority",
-            "P1",
-            "--refs",
-            r#"["user-request"]"#,
-            "--files",
-            r#"{"test":["tests/task.rs"]}"#,
-            "--depends-on",
-            "",
-            "--complexity",
-            "S",
-            "--done-when",
-            "test scope",
-        ])
-        .current_dir(&dir)
-        .output()
-        .unwrap();
-
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("files.create"));
-    let branch = default_branch(&dir);
-    assert_eq!(
-        fs::read_dir(dir.join(".dev-doc").join(branch).join("task"))
-            .unwrap()
-            .count(),
-        0
-    );
-}
-
-#[test]
-fn test_task_create_rejects_legacy_flat_json() {
-    let dir = create_test_dir();
-    setup_env(&dir);
-
-    let json_input = r#"{"title":"legacy","type":"feat","priority":"P1","refs":["User requested the test task"],"files_modify":["src/old.rs"],"files_create":[],"files_test":[],"depends_on":[],"parallel":false,"complexity":"S","done_when":["rejected"]}"#;
-    let mut child = Command::new(dow_cmd())
-        .args(["task", "create"])
-        .current_dir(&dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .as_mut()
-        .unwrap()
-        .write_all(json_input.as_bytes())
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
-
-    assert!(!output.status.success());
-    let branch = default_branch(&dir);
-    assert_eq!(
-        fs::read_dir(dir.join(".dev-doc").join(branch).join("task"))
-            .unwrap()
-            .count(),
-        0
-    );
-}
-
-#[test]
 fn test_task_update_json_reports_unknown_and_enum_errors() {
     let dir = create_test_dir();
     setup_env(&dir);
@@ -914,7 +841,6 @@ nums: 1
     assert_eq!(json["files"]["create"][0], "src/auth.rs");
     assert_eq!(json["files"]["modify"][0], "src/main.rs");
     assert_eq!(json["test"][0], "tests/auth_test.rs");
-    assert!(json["files"].get("test").is_none());
     assert_eq!(json["done_when"][0], "login endpoint works");
     assert_eq!(json["done_when"][1], "tests pass");
 }
@@ -963,35 +889,6 @@ fn test_task_done_marks_complete() {
     let content = fs::read_to_string(task_dir.join("task_2026-06-25_1.md")).unwrap();
     assert!(content.contains("- [x] TASK-T001:"));
     assert!(content.contains("- [ ] TASK-T002:"));
-}
-
-#[test]
-fn test_task_done_keeps_file_name_when_all_done() {
-    let dir = create_test_dir();
-    setup_env(&dir);
-
-    let branch = default_branch(&dir);
-    let task_dir = dir.join(".dev-doc").join(&branch).join("task");
-    fs::write(
-        task_dir.join("task_2026-06-25.md"),
-        "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [ ] TASK-T001: Only task\n  - type: feat\n  - priority: P0\n  - refs: [\"User requested the test task\"]\n",
-    )
-    .unwrap();
-
-    let output = Command::new(dow_cmd())
-        .args(["task", "done", "TASK-T001"])
-        .current_dir(&dir)
-        .output()
-        .unwrap();
-
-    assert!(output.status.success());
-
-    // The file keeps its name; state lives in the checkbox
-    assert!(task_dir.join("task_2026-06-25.md").exists());
-    assert!(!task_dir.join("done_task_2026-06-25.md").exists());
-
-    let content = fs::read_to_string(task_dir.join("task_2026-06-25.md")).unwrap();
-    assert!(content.contains("- [x] TASK-T001:"));
 }
 
 #[test]

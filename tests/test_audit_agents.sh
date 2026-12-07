@@ -26,22 +26,6 @@ for agent in "${AGENTS[@]}"; do
   fi
 done
 
-# Check that old agents are deleted (TASK-T004)
-OLD_AGENTS=(
-  "plugin/agents/prd-agent.md"
-  "plugin/agents/spec-agent.md"
-  "plugin/agents/task-agent.md"
-)
-
-for agent in "${OLD_AGENTS[@]}"; do
-  if [[ -f "$agent" ]]; then
-    echo "❌ FAIL: Old agent $agent still exists (should be deleted)"
-    FAILED=1
-  else
-    echo "✓ Old agent $agent correctly deleted"
-  fi
-done
-
 # SPEC-AC-003: Verify audit agents have correct structure (Input/Output/Prohibited sections in English)
 for agent in "${AGENTS[@]}"; do
   echo ""

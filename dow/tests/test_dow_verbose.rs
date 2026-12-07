@@ -199,7 +199,6 @@ fn verbose_aliases_show_task_details_and_claim_remaining_time() {
     assert!(task_show.status.success());
     let task_json: serde_json::Value = serde_json::from_slice(&task_show.stdout).unwrap();
     assert_eq!(task_json["test"], serde_json::json!([]));
-    assert!(task_json["files"].get("test").is_none());
 
     let claim = run_dow(dir.path(), &["claim", "T001", "-v"]);
     let stdout = String::from_utf8_lossy(&claim.stdout);

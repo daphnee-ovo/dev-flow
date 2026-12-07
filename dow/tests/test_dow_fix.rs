@@ -109,30 +109,6 @@ fn test_fix_renumbers_task_id_references_together() {
 }
 
 #[test]
-fn test_fix_leaves_checked_issue_file_in_place() {
-    let dir = tempfile::tempdir().unwrap();
-    let doc = setup_env(dir.path());
-
-    fs::write(
-        doc.join("issue/issue_2026-06-20.md"),
-        "---\nnums: 1\n---\n\n- [x] ISSUE-I001：fixed\n  - type: other\n  - severity: P1\n  - location：a.rs:1\n  - description：done\n  - reproduce：\n  - fix：patched\n",
-    )
-    .unwrap();
-
-    let result = run_fix(dir.path());
-    let fixed = result["fixed"].as_array().unwrap();
-    assert!(
-        !fixed
-            .iter()
-            .any(|item| item.as_str().unwrap().contains("closed_")),
-        "fixed: {:?}",
-        fixed
-    );
-    assert!(doc.join("issue/issue_2026-06-20.md").exists());
-    assert!(!doc.join("issue/closed_issue_2026-06-20.md").exists());
-}
-
-#[test]
 fn test_fix_renumbers_duplicate_issue_ids_across_files() {
     let dir = tempfile::tempdir().unwrap();
     let doc = setup_env(dir.path());

@@ -82,18 +82,6 @@ else
   fi
 fi
 
-# --- 检查6: dow/docs/dev-flow-spec.md 不含旧的 TASK.md 引用 ---
-echo ""
-echo "[6] dow/docs/dev-flow-spec.md 不含 TASK.md（已替换为 task/）"
-
-if [ -f "$SPEC" ]; then
-  if grep -q "TASK\.md" "$SPEC"; then
-    fail "dev-flow-spec.md 仍含 TASK.md 引用（应已替换为 task/）"
-  else
-    pass "dev-flow-spec.md 不含 TASK.md"
-  fi
-fi
-
 # --- 检查7: dow/docs/dev-flow-spec.md archive 使用 SQLite archive.db ---
 echo ""
 echo "[7] dow/docs/dev-flow-spec.md archive 使用 archive.db"

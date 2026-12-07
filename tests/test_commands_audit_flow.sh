@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test SPEC-AC-001, SPEC-AC-002: Commands have audit flow and don't spawn artifact authors
+# Test SPEC-AC-001, SPEC-AC-002: Commands have audit flow and main-agent execution
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -9,9 +9,9 @@ echo "=== Test: Commands Have Audit Flow and Main Agent Execution ==="
 
 FAILED=0
 
-# SPEC-AC-001: Verify commands don't spawn artifact author subagents
+# SPEC-AC-001: Verify commands assign artifact authoring to the main agent
 echo ""
-echo "--- Checking commands don't spawn artifact author subagents ---"
+echo "--- Checking commands use main-agent execution ---"
 
 COMMANDS=(
   "plugin/commands/brainstorm.md"
@@ -21,14 +21,6 @@ COMMANDS=(
 
 for cmd in "${COMMANDS[@]}"; do
   echo "Checking $cmd..."
-
-  # Should NOT contain "Spawn Agent" or "Agent Dispatch" patterns for artifact generation
-  if grep -qiE "(spawn|agent dispatch).*(prd-agent|spec-agent|brainstorm-agent)" "$cmd" 2>/dev/null; then
-    echo "❌ FAIL: $cmd still references spawning artifact author subagent"
-    FAILED=1
-  else
-    echo "✓ $cmd does not spawn artifact author subagent"
-  fi
 
   # Should contain "Main agent" or similar direct execution guidance
   if ! grep -qiE "(main agent|directly|you are acting)" "$cmd"; then

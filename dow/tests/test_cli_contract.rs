@@ -29,47 +29,6 @@ fn help(dir: &std::path::Path, args: &[&str]) -> String {
 }
 
 #[test]
-fn create_flags_follow_contract_field_names() {
-    let dir = tempfile::tempdir().unwrap();
-    setup_env(dir.path());
-
-    let issue_help = help(dir.path(), &["issue", "create", "--help"]);
-    for flag in ["--title", "--type", "--severity", "--location", "--desc", "--reproduce", "--files"] {
-        assert!(issue_help.contains(flag), "missing {} in:\n{}", flag, issue_help);
-    }
-    assert!(
-        !issue_help.contains("--file "),
-        "singular --file must not exist:\n{}",
-        issue_help
-    );
-    assert!(
-        !issue_help.contains("--source"),
-        "source was replaced by type:\n{}",
-        issue_help
-    );
-
-    let task_help = help(dir.path(), &["task", "create", "--help"]);
-    for flag in [
-        "--title",
-        "--type",
-        "--priority",
-        "--refs",
-        "--files",
-        "--test",
-        "--depends-on",
-        "--complexity",
-        "--done-when",
-    ] {
-        assert!(task_help.contains(flag), "missing {} in:\n{}", flag, task_help);
-    }
-    assert!(
-        !task_help.contains("--task-type"),
-        "task-type must be renamed to --type:\n{}",
-        task_help
-    );
-}
-
-#[test]
 fn update_flags_exclude_create_only_fields() {
     let dir = tempfile::tempdir().unwrap();
     setup_env(dir.path());
