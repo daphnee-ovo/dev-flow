@@ -1,30 +1,28 @@
 // tests/
 // ├── test_execute_timeout.rs  -- wall-clock timeout for non-exempt dow commands
 
-use std::io::Write;
+mod common;
+
+use std::fs;
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 #[test]
 fn slow_stdin_pipe_is_killed_after_timeout() {
+    let dir = tempfile::tempdir().unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_dow"))
         .arg("task")
         .arg("create")
+        .current_dir(dir.path())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
 
-    // Keep stdin open without writing anything: the command blocks reading
-    // stdin, which is an in-command wait and must count against the timeout.
-    // The writer thread outlives the command on purpose; wait_with_output
-    // would otherwise block until the pipe closes.
-    let mut stdin = child.stdin.take().unwrap();
-    let writer = std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_secs(30));
-        drop(stdin);
-    });
-
+    // Keep stdin open without writing. The command must count this blocked
+    // read against the global timeout and terminate without waiting for EOF.
+    let stdin = child.stdin.take().unwrap();
     let started = std::time::Instant::now();
     let mut status_code: Option<i32> = None;
     loop {
@@ -33,17 +31,19 @@ fn slow_stdin_pipe_is_killed_after_timeout() {
                 status_code = status.code();
                 break;
             }
-            None => {
-                if started.elapsed() > std::time::Duration::from_secs(15) {
-                    break;
-                }
+            None if started.elapsed() <= std::time::Duration::from_secs(15) => {
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
+            None => break,
         }
     }
     let elapsed_at_status = started.elapsed();
 
-    writer.join().unwrap();
+    drop(stdin);
+    if status_code.is_none() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 
     assert!(
         elapsed_at_status < std::time::Duration::from_secs(15),
@@ -53,30 +53,50 @@ fn slow_stdin_pipe_is_killed_after_timeout() {
     assert_eq!(status_code, Some(1));
 }
 
-#[test]
-fn exempt_command_waits_for_slow_stdin_eof() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_dow"))
-        .arg("test")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+fn setup_slow_task(dir: &Path) {
+    common::git_init_with_commit(dir);
+    let branch = common::default_branch(dir);
+    let doc = dir.join(".dev-doc").join(branch);
+    fs::create_dir_all(doc.join("task")).unwrap();
+    fs::create_dir_all(doc.join("issue")).unwrap();
+    fs::write(
+        doc.join("STATUS.yaml"),
+        "name: timeout-test\nphase: DEV\nmode: fast\nupdated: 2026-12-08 10:00\nstarted: 2026-12-08 09:00\n",
+    )
+    .unwrap();
+    fs::write(
+        doc.join("task/task_2026-12-08.md"),
+        "---\ntitle: TASK - timeout\nnums: 1\n---\n\n- [ ] TASK-T001: slow test\n  - type: test\n  - priority: P1\n  - refs: [\"timeout exemption test\"]\n  - files:\n      create: []\n      modify: [dummy.txt]\n  - test:\n      - sleep 6\n  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - slow test completes\n",
+    )
+    .unwrap();
+}
 
-    let mut stdin = child.stdin.take().unwrap();
-    stdin.flush().unwrap();
-    drop(std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_secs(7));
-        drop(stdin);
-    }));
+#[test]
+fn test_command_is_exempt_from_global_timeout() {
+    let dir = tempfile::tempdir().unwrap();
+    setup_slow_task(dir.path());
 
     let started = std::time::Instant::now();
-    let output = child.wait_with_output().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_dow"))
+        .args(["test", "T001"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
     let elapsed = started.elapsed();
 
-    // `dow test` is exempt: it must wait past the 5s budget instead of being
-    // killed, and exit through its own precondition path, not the timeout.
-    assert!(elapsed >= std::time::Duration::from_secs(6));
+    assert!(
+        output.status.success(),
+        "slow Task test failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        elapsed >= std::time::Duration::from_millis(5500),
+        "exempt command exited too quickly: {elapsed:?}"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_secs(15),
+        "controlled six-second test took too long: {elapsed:?}"
+    );
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         !stderr.contains("timed out"),

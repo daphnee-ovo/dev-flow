@@ -758,34 +758,6 @@ fn test_task_list_all() {
     assert_eq!(items[1]["status"], "done");
 }
 
-#[test]
-fn test_task_list_includes_done_files() {
-    let dir = create_test_dir();
-    setup_env(&dir);
-
-    let branch = default_branch(&dir);
-    let task_dir = dir.join(".dev-doc").join(&branch).join("task");
-    fs::write(
-        task_dir.join("done_task_2026-06-24_1.md"),
-        "---\ntitle: TASK - old\nnums: 1\n---\n\n- [x] TASK-T001: Archived\n  - type: feat\n  - priority: P0\n  - refs: [\"User requested the test task\"]\n",
-    )
-    .unwrap();
-
-    // --all should include tasks from done_ files
-    let output = Command::new(dow_cmd())
-        .args(["task", "list", "--all"])
-        .current_dir(&dir)
-        .output()
-        .unwrap();
-
-    assert!(output.status.success());
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let items: Vec<serde_json::Value> = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(items.len(), 1);
-    assert_eq!(items[0]["id"], "TASK-T001");
-    assert_eq!(items[0]["status"], "done");
-}
-
 // ─── Show Tests ──────────────────────────────────────────────────────────────
 
 #[test]
@@ -1108,7 +1080,7 @@ fn test_task_reopen_without_confirm_shows_impact() {
     let branch = default_branch(&dir);
     let task_dir = dir.join(".dev-doc").join(&branch).join("task");
     fs::write(
-        task_dir.join("done_task_2026-06-25_1.md"),
+        task_dir.join("task_2026-06-25_1.md"),
         "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [x] TASK-T001: Completed task\n  - type: feat\n  - priority: P0\n  - refs: [\"User requested the test task\"]\n",
     )
     .unwrap();
@@ -1124,6 +1096,7 @@ fn test_task_reopen_without_confirm_shows_impact() {
     let json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
 
     assert_eq!(json["id"], "TASK-T001");
+    assert_eq!(json["file"], "task_2026-06-25_1.md");
     assert!(json["confirm_token"].as_str().unwrap().starts_with("TRO-"));
     assert_eq!(json["confirm_token"].as_str().unwrap().len(), 10);
 }
@@ -1135,13 +1108,13 @@ fn test_task_reopen_with_confirm() {
 
     let branch = default_branch(&dir);
     let task_dir = dir.join(".dev-doc").join(&branch).join("task");
+    let task_file = task_dir.join("task_2026-06-25_1.md");
     fs::write(
-        task_dir.join("done_task_2026-06-25_1.md"),
+        &task_file,
         "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [x] TASK-T001: Completed task\n  - type: feat\n  - priority: P0\n  - refs: [\"User requested the test task\"]\n",
     )
     .unwrap();
 
-    // First get the token
     let output = Command::new(dow_cmd())
         .args(["task", "reopen", "TASK-T001"])
         .current_dir(&dir)
@@ -1151,7 +1124,6 @@ fn test_task_reopen_with_confirm() {
     let json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     let token = json["confirm_token"].as_str().unwrap().to_string();
 
-    // Then confirm with the token
     let output = Command::new(dow_cmd())
         .args(["task", "reopen", "TASK-T001", "--confirm", &token])
         .current_dir(&dir)
@@ -1164,12 +1136,9 @@ fn test_task_reopen_with_confirm() {
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(output.stdout.is_empty(), "silent on success");
+    assert!(task_file.exists());
 
-    // File should be renamed back (done_ prefix removed)
-    assert!(!task_dir.join("done_task_2026-06-25_1.md").exists());
-    assert!(task_dir.join("task_2026-06-25_1.md").exists());
-
-    let content = fs::read_to_string(task_dir.join("task_2026-06-25_1.md")).unwrap();
+    let content = fs::read_to_string(task_file).unwrap();
     assert!(content.contains("- [ ] TASK-T001:"));
 }
 
@@ -1179,9 +1148,12 @@ fn test_task_reopen_invalid_token() {
     setup_env(&dir);
 
     let branch = default_branch(&dir);
-    let task_dir = dir.join(".dev-doc").join(&branch).join("task");
+    let task_file = dir
+        .join(".dev-doc")
+        .join(&branch)
+        .join("task/task_2026-06-25_1.md");
     fs::write(
-        task_dir.join("done_task_2026-06-25_1.md"),
+        &task_file,
         "---\ntitle: TASK - batch\nnums: 1\n---\n\n- [x] TASK-T001: Completed task\n  - type: feat\n  - priority: P0\n  - refs: [\"User requested the test task\"]\n",
     )
     .unwrap();
@@ -1193,6 +1165,9 @@ fn test_task_reopen_invalid_token() {
         .unwrap();
 
     assert!(!output.status.success());
+    assert!(fs::read_to_string(task_file)
+        .unwrap()
+        .contains("- [x] TASK-T001:"));
 }
 
 // ─── Schema Test ─────────────────────────────────────────────────────────────
