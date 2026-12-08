@@ -1,5 +1,6 @@
 mod common;
 
+use serde_json::{json, Value};
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -200,4 +201,61 @@ fn human_show_task_fields_follow_the_fixed_order() {
             "parallel",
         ]
     );
+}
+
+#[test]
+fn show_compacts_paths_only_at_symbol_boundaries() {
+    let dir = isolated_test_project();
+    let doc_root = dir
+        .path()
+        .join(".dev-doc")
+        .join(common::default_branch(dir.path()));
+    let task_file = doc_root.join("task/task_2026-10-17_1.md");
+    let cases: Vec<(Vec<&str>, Vec<&str>)> = vec![
+        (vec!["a/test_a.rs", "a/test_b.rs"], vec!["a/test_{a,b}.rs"]),
+        (
+            vec!["core/a.rs", "command/b.rs"],
+            vec!["core/a.rs", "command/b.rs"],
+        ),
+        (vec!["core/x", "score/x"], vec!["core/x", "score/x"]),
+        (vec!["src/a.rs", "src/ab.rs"], vec!["src/{a,ab}.rs"]),
+        (vec!["src/a", "src/a/b"], vec!["src/{a,a/b}"]),
+        (vec!["src/axe.rs", "src/box.rs"], vec!["src/{axe,box}.rs"]),
+        (
+            vec!["src/foo_test", "src/bar_test"],
+            vec!["src/{foo,bar}_test"],
+        ),
+        (vec!["src/fooA", "src/barA"], vec!["src/{fooA,barA}"]),
+        (
+            vec!["src/test-a.rs", "src/test-b.rs"],
+            vec!["src/test-{a,b}.rs"],
+        ),
+        (vec!["src/", "src/a"], vec!["src/", "src/a"]),
+    ];
+
+    for (paths, expected) in cases {
+        let inline_paths = paths.join(", ");
+        let test_paths = paths
+            .iter()
+            .map(|path| format!("      - {path}\n"))
+            .collect::<String>();
+        let task = format!(
+            "---\ntitle: Task - brace compaction\nnums: 1\n---\n\n- [ ] TASK-T001: Compaction case\n  - type: feat\n  - priority: P1\n  - refs: [\"User request\"]\n  - files:\n      create: []\n      modify: [{inline_paths}]\n  - test:\n{test_paths}  - depends_on: []\n  - parallel: false\n  - complexity: S\n  - done_when:\n      - shown correctly\n"
+        );
+        fs::write(&task_file, task).unwrap();
+
+        let output = run_dow(dir.path(), &["show", "T001", "-v"]);
+        assert!(
+            output.status.success(),
+            "dow show failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let shown: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(
+            shown["files"]["modify"],
+            json!(expected),
+            "paths: {paths:?}"
+        );
+        assert_eq!(shown["test"], json!(expected), "test paths: {paths:?}");
+    }
 }

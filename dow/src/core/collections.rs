@@ -105,36 +105,46 @@ fn brace_expression(paths: &[String]) -> Option<String> {
 
     let path_chars: Vec<Vec<char>> = paths.iter().map(|path| path.chars().collect()).collect();
     let first = path_chars.first()?;
-    let common_prefix_len = (0..first.len())
+    let natural_prefix_len = (0..first.len())
         .take_while(|&index| {
             path_chars
                 .iter()
                 .all(|path| path.get(index) == first.get(index))
         })
         .count();
-    let prefix: String = first[..common_prefix_len].iter().collect();
-    let mut common_suffix_len = 0;
-    while common_suffix_len < first.len().saturating_sub(common_prefix_len)
+    let prefix_len = (0..natural_prefix_len)
+        .rev()
+        .find(|&index| is_brace_boundary(first[index]))?
+        + 1;
+    let prefix: String = first[..prefix_len].iter().collect();
+
+    let mut natural_suffix_len = 0;
+    while natural_suffix_len < first.len().saturating_sub(natural_prefix_len)
         && path_chars.iter().all(|path| {
             path.len()
-                .checked_sub(common_suffix_len + 1)
+                .checked_sub(natural_suffix_len + 1)
                 .and_then(|index| path.get(index))
-                == first.get(first.len() - common_suffix_len - 1)
+                == first.get(first.len() - natural_suffix_len - 1)
         })
     {
-        common_suffix_len += 1;
+        natural_suffix_len += 1;
     }
-    let suffix: String = first[first.len() - common_suffix_len..].iter().collect();
+    let natural_suffix_start = first.len() - natural_suffix_len;
+    let suffix_start = (natural_suffix_len > 0)
+        .then(|| (natural_suffix_start..first.len()).find(|&index| is_brace_boundary(first[index])))
+        .flatten();
+    let suffix_start = suffix_start.unwrap_or(first.len());
+    let suffix: String = first[suffix_start..].iter().collect();
+    let common_suffix_len = first.len() - suffix_start;
 
     let mut choices = Vec::with_capacity(paths.len());
     for chars in &path_chars {
-        if chars.len() < common_prefix_len + common_suffix_len {
+        let choice_end = chars.len().checked_sub(common_suffix_len)?;
+        if choice_end < prefix_len {
             return None;
         }
-        let choice: String = chars[common_prefix_len..chars.len() - common_suffix_len]
-            .iter()
-            .collect();
-        if choice.trim() != choice {
+        let choice: String = chars[prefix_len..choice_end].iter().collect();
+        if choice.is_empty() || choice.trim() != choice {
             return None;
         }
         choices.push(choice);
@@ -152,6 +162,10 @@ fn brace_expression(paths: &[String]) -> Option<String> {
     let source_len: usize = paths.iter().map(String::len).sum();
     let source_len = source_len + 2 * (paths.len() - 1);
     (rendered.len() < source_len).then_some(rendered)
+}
+
+fn is_brace_boundary(ch: char) -> bool {
+    matches!(ch, '/' | '.' | '_' | '-')
 }
 
 pub(crate) fn parse_inline_list(s: &str) -> Vec<String> {
