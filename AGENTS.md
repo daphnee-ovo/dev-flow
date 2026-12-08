@@ -1,6 +1,4 @@
-# Dev-Flow Plugin
-
-项目全流程管理插件，从需求探索到交付的完整生命周期管理。
+# AGENTS.md
 
 ## Language Policy
 
@@ -11,16 +9,17 @@ generated artifacts, build output, and new user-facing messages.
 
 ## 注意事项
 
-- 默认除 `doctor` 外其他命令，都不做向前兼容。兼容只能由 `doctor --fix --global` 完成，即完成从旧版本向新版本的迁移(跨版本变更必须全局适配)。
-- 禁止直接在开发环境测试导致开发环境的流程管理被污染。如需测试，需要在./tmp/test_target_project 中进行测试
+- 确保正式动工前工作区干净，如存在未提交改动，请向user确认，以免覆盖未提交变更。`.dev-doc/`属于追踪性文档，不属于需要确认的内容。
 - 严禁更新 A agent 相关内容的时候导致 B agent的支持被破坏
 - **可见性原则。**只对产品用户可见部分进行说明，不暴露内部细节。例如，task/issue创建的文件如何编号不需要暴露给产品用户，因为她们在使用dow操作时并不会接触这些细节。
 - **代码头不再保留 FrameworkTree，只保留相关文档和注释。如发现当前所修改的代码文件存在FrameworkTree，直接一并删除。**
 
+## 兼容性
+- 默认除 `doctor` 外其他命令，都不做向前兼容。兼容只能由 `doctor --fix --global` 完成，即完成从旧版本向新版本的迁移(跨版本变更必须全局适配)。
+
 ## Test
-
+- 禁止直接在开发环境测试导致开发环境的流程管理被污染。如需测试，需要在./tmp/test_target_project 中进行测试
 - 禁止测试代码内嵌在生产代码文件中，测试代码存放位置为\`dow/tests/\`
-
 - 禁止添加因为需求变更、功能调整等导致从A迁移向B，而验证A不会出现的测试。
 
 ## Hooks
