@@ -283,7 +283,7 @@ Commands, skills, and agents are shared across platforms. Hooks call the global 
 | `dow status` | Read/write STATUS.yaml |
 | `dow claim <TASK-ID\|ISSUE-ID> [--verbose\|-v]` | Claim a task or issue; verbose mode prints its details and remaining time |
 | `dow task create/update/show/list` | Task lifecycle management |
-| `dow task tree <TASK-ID> [-v] [-d N] [--exclude-done]` | Prerequisite dependency tree (plain text; `-v` adds titles, `-d` limits depth, `--exclude-done` hides completed branches) |
+| `dow task tree <TASK-ID> [-v] [-d N] [--exclude-done] [-i]` | Prerequisite dependency tree (plain text; `-v` adds titles, `-d` limits depth, `--exclude-done` hides completed branches; `-i` browses interactively — j/k move, b/e siblings, h/l fold, g goto, enter details, q quit) |
 | `dow task done <TASK-ID...> [--verbose\|-v]` | Complete tasks (`--verbose` adds test output and completion status) |
 | `dow issue create/update/close/show/list` | Issue lifecycle management |
 | `dow fix` | Compatibility alias for `dow doctor --fix` |

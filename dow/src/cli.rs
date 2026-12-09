@@ -207,7 +207,11 @@ Example:
   ├── [ ] TASK-T031: Add user table
   │   └── [ ] TASK-T012: Design schema
   └── [ ] TASK-T035: Add session store
-      └── [ ] TASK-T012: Design schema ↑")]
+      └── [ ] TASK-T012: Design schema ↑
+
+With -i the tree is browsable interactively: j/k move, b/e jump between
+siblings, h/l fold/unfold, g goto a task ID, enter opens details, q quits.
+-i cannot be combined with -v, -d, or --exclude-done.")]
 pub struct TaskTreeArgs {
     /// Task ID whose prerequisite tree to print
     pub id: String,
@@ -223,6 +227,10 @@ pub struct TaskTreeArgs {
     /// Omit completed tasks and their subtrees, and omit completion markers
     #[arg(long)]
     pub exclude_done: bool,
+
+    /// Browse the tree interactively (requires a TTY)
+    #[arg(short = 'i', long, conflicts_with_all = ["verbose", "depth", "exclude_done"])]
+    pub interactive: bool,
 }
 
 #[derive(clap::Args)]

@@ -356,6 +356,19 @@ fn tree(args: TaskTreeArgs) -> Result<i32, DowError> {
         .copied()
         .ok_or_else(|| DowError::new(format!("task {} not found", root_id), 1))?;
 
+    if args.interactive {
+        use std::io::IsTerminal;
+        if !std::io::stdout().is_terminal() {
+            return Err(DowError::new("--interactive requires a TTY", 1));
+        }
+        let tree = crate::commands::task_tree_interactive::InteractiveTree::new(
+            tasks.clone(),
+            root.id.clone(),
+        );
+        let code = crate::commands::task_tree_keys::run(tree, &tasks);
+        return Ok(code);
+    }
+
     let mut state = TreeState {
         tasks,
         printed: std::collections::HashSet::new(),

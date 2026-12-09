@@ -116,6 +116,14 @@ fn timeout_exempt(cmd: &Commands) -> bool {
             // Repair steps must unwind normally rather than be killed mid-write.
             | Commands::Doctor(cli::DoctorArgs { fix: true, .. })
             | Commands::Fix
+    ) || matches!(
+        cmd,
+        // Interactive tree browsing is a TUI session: it runs until the
+        // user quits, so the wall-clock deadline must not apply. Only the
+        // -i form; plain `dow task tree` is a fast read.
+        Commands::Task {
+            command: cli::TaskCommands::Tree(args)
+        } if args.interactive
     )
 }
 
