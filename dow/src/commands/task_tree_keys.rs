@@ -233,7 +233,7 @@ fn apply_mode_footer(
             }
         }
         Mode::Goto(buffer) => format!("goto: {buffer}_"),
-        Mode::Confirm { task_id } => format!("{task_id} is not visible. Expand and jump? (y/n)"),
+        Mode::Confirm { task_id } => format!("{task_id} is not visible. Expand and jump? [Y/n]"),
         Mode::Details(_) => "enter/esc/q close  j/k scroll".to_string(),
     };
     frame.lines[hint_index].0 = if console::measure_text_width(&hint) > width {

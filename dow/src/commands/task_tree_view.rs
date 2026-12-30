@@ -58,8 +58,8 @@ pub fn size() -> (usize, usize) {
 }
 
 /// Compose the visible frame for the given geometry. `height` is the
-/// full terminal height; the bottom two lines are the pinned bar, so the
-/// tree window is `height - 2` rows.
+/// full terminal height; the bottom bar contains the wrapped full title
+/// followed by the pinned hint line, and the remaining rows show the tree.
 pub fn render_frame(
     rows: &[Row],
     cursor: usize,
@@ -67,10 +67,16 @@ pub fn render_frame(
     width: usize,
     height: usize,
 ) -> Frame {
-    let tree_height = height.saturating_sub(2).max(1);
+    let cursor_task = rows
+        .get(cursor)
+        .and_then(|r| tasks.get(r.task_id.as_str()))
+        .map(|t| t.title.as_str())
+        .unwrap_or("");
+    let title_lines = wrap_lines(cursor_task, width.saturating_add(1), "", "");
+    let tree_height = height.saturating_sub(title_lines.len() + 1).max(1);
     let (start, end) = window(rows.len(), cursor, tree_height);
 
-    let mut lines = Vec::with_capacity(height);
+    let mut lines = Vec::with_capacity(tree_height + title_lines.len() + 1);
     for (i, row) in rows[start..end].iter().enumerate() {
         let absolute = start + i;
         let is_cursor = absolute == cursor;
@@ -81,13 +87,8 @@ pub fn render_frame(
         lines.push((String::new(), false));
     }
 
-    // Bottom bar: full title of the cursor task, then the hint line.
-    let cursor_task = rows
-        .get(cursor)
-        .and_then(|r| tasks.get(r.task_id.as_str()))
-        .map(|t| t.title.as_str())
-        .unwrap_or("");
-    lines.push((truncate(cursor_task, width), false));
+    // Bottom bar: full wrapped title of the cursor task, then the hint line.
+    lines.extend(title_lines.into_iter().map(|line| (line, false)));
     lines.push((truncate(HINT, width), false));
 
     Frame { lines }
@@ -465,8 +466,20 @@ pub fn draw_popup<W: Write>(
     let x = (width.saturating_sub(box_w)) / 2;
     let y = (height.saturating_sub(box_h)) / 2;
 
+    let body_end = popup.len().saturating_sub(1);
     for i in 0..box_h {
-        let line = popup.get(i + offset).cloned().unwrap_or_default();
+        let line = if i == 0 {
+            popup.first().cloned().unwrap_or_default()
+        } else if i + 1 == box_h {
+            popup.last().cloned().unwrap_or_default()
+        } else {
+            let body_index = offset + i;
+            if body_index < body_end {
+                popup.get(body_index).cloned().unwrap_or_default()
+            } else {
+                String::new()
+            }
+        };
         queue!(out, MoveTo(x as u16, (y + i) as u16))?;
         queue!(out, Print(line))?;
     }

@@ -114,6 +114,31 @@ impl<'a> InteractiveTree<'a> {
         vec![self.root_id.clone()]
     }
 
+    /// An explicitly selected occurrence is visible only when every ancestor
+    /// on its path is unfolded and expanded at that same occurrence.
+    fn site_is_visible(&self, site: &[String]) -> bool {
+        if site.first() != Some(&self.root_id) {
+            return false;
+        }
+        for prefix_len in 1..site.len() {
+            let prefix = &site[..prefix_len];
+            if self
+                .folded
+                .iter()
+                .any(|folded| folded.as_slice() == prefix)
+            {
+                return false;
+            }
+            let ancestor_id = &site[prefix_len - 1];
+            if let Some(chosen) = self.sites.get(ancestor_id) {
+                if chosen.as_slice() != prefix {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     /// DFS walk producing visible rows, tracking display and continuation
     /// prefixes separately: `disp` is what the row prints (ends with a
     /// connector like `├── ` for non-root rows), `cont` is the indent its
@@ -145,7 +170,10 @@ impl<'a> InteractiveTree<'a> {
         };
 
         let is_cycle = stack.iter().any(|s| s == id) || self.cycles.contains(site);
-        let chosen = self.sites.get(id);
+        let chosen = self
+            .sites
+            .get(id)
+            .filter(|chosen| self.site_is_visible(chosen));
         let first = emitted.insert(task.id.clone());
         let is_site = if is_cycle {
             false
@@ -273,8 +301,12 @@ impl<'a> InteractiveTree<'a> {
         if !current.reference || current.cycle {
             return;
         }
-        self.sites.insert(current.task_id.clone(), current.site.clone());
-        // Re-render: sites changed. Keep the cursor on the same occurrence.
+        let task_id = current.task_id.clone();
+        let selected_site = current.site.clone();
+        self.sites.insert(task_id, selected_site.clone());
+        if let Some(row) = self.rows().iter().position(|row| row.site == selected_site) {
+            self.cursor = row;
+        }
     }
 
     /// Evaluate a goto request. Does not mutate anything.

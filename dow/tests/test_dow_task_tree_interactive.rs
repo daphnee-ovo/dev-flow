@@ -22,6 +22,8 @@ use serial_test::serial;
 // Fixture
 // ---------------------------------------------------------------------------
 
+const LONG_TITLE: &str = "Alpha Beta Gamma Delta Epsilon Zeta Eta Theta Iota";
+
 /// Build a throwaway project whose dependency graph is a diamond:
 /// TASK-T004 -> {TASK-T002, TASK-T003}, and both -> TASK-T001.
 fn setup_fixture() -> (tempfile::TempDir, PathBuf) {
@@ -41,6 +43,44 @@ fn setup_fixture() -> (tempfile::TempDir, PathBuf) {
     ]
     .concat();
     write_batch(&task_dir, &body);
+    let root = dir.path().to_path_buf();
+    (dir, root)
+}
+
+/// Build the same diamond with a child under the shared task, so moving the
+/// expanded occurrence changes visible row indexes.
+fn setup_fixture_with_shared_child() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    common::git_init_with_commit(dir.path());
+    common::setup_dev_doc(dir.path(), "DEV", "fast");
+    let task_dir = dir
+        .path()
+        .join(".dev-doc")
+        .join(common::default_branch(dir.path()))
+        .join("task");
+    let body = [
+        task_entry(" ", "TASK-T004", "Tree root", &["TASK-T002", "TASK-T003"]),
+        task_entry(" ", "TASK-T002", "Left branch", &["TASK-T001"]),
+        task_entry(" ", "TASK-T003", "Right branch", &["TASK-T001"]),
+        task_entry(" ", "TASK-T001", "Shared prerequisite", &["TASK-T000"]),
+        task_entry(" ", "TASK-T000", "Shared child", &[]),
+    ]
+    .concat();
+    write_batch(&task_dir, &body);
+    let root = dir.path().to_path_buf();
+    (dir, root)
+}
+
+fn setup_long_title_fixture() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    common::git_init_with_commit(dir.path());
+    common::setup_dev_doc(dir.path(), "DEV", "fast");
+    let task_dir = dir
+        .path()
+        .join(".dev-doc")
+        .join(common::default_branch(dir.path()))
+        .join("task");
+    write_batch(&task_dir, &task_entry(" ", "TASK-T004", LONG_TITLE, &[]));
     let root = dir.path().to_path_buf();
     (dir, root)
 }
@@ -105,6 +145,24 @@ impl TmuxSession {
     /// command inside it. A shell stays resident so the pane survives after
     /// the TUI exits and the tests can observe the exit path.
     fn launch(name: &str, cwd: &Path, width: u32, height: u32) -> Self {
+        Self::launch_task(
+            name,
+            cwd,
+            width,
+            height,
+            "TASK-T004",
+            "[ ] TASK-T004: Tree root",
+        )
+    }
+
+    fn launch_task(
+        name: &str,
+        cwd: &Path,
+        width: u32,
+        height: u32,
+        task_id: &str,
+        ready_text: &str,
+    ) -> Self {
         assert!(
             tmux_available(),
             "tmux is required to run the interactive tree tests; install tmux and retry"
@@ -137,10 +195,10 @@ impl TmuxSession {
         };
         sleep_ms(400);
         let bin = env!("CARGO_BIN_EXE_dow");
-        session.send(&format!("\"{bin}\" task tree TASK-T004 -i"));
+        session.send(&format!("\"{bin}\" task tree {task_id} -i"));
         session.send_key("Enter");
-        // Wait for the rendered root row, not the shell's echoed command line.
-        session.wait_for_line("[ ] TASK-T004: Tree root", Duration::from_secs(10));
+        // Wait for rendered tree text, not the shell's echoed command line.
+        session.wait_for(ready_text, Duration::from_secs(10));
         session
     }
 
@@ -363,6 +421,33 @@ fn interactive_startup_renders_tree_and_keymap() {
     assert_has_line(&screen, KEYMAP);
 }
 
+// Prevents a regression where the bottom bar truncates the focused task title
+// instead of wrapping the complete text.
+#[test]
+#[serial]
+fn interactive_bottom_bar_wraps_full_focused_title() {
+    let (_dir, root) = setup_long_title_fixture();
+    let session = TmuxSession::launch_task(
+        &unique_session("longtitle"),
+        &root,
+        40,
+        20,
+        "TASK-T004",
+        "[ ] TASK-T004:",
+    );
+
+    let screen = session.capture();
+    let lines = screen_lines(&screen);
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("[ ] TASK-T004:") && line.contains('…')),
+        "tree row must truncate the long title; screen:\n{screen}"
+    );
+    assert_has_line(&screen, "Alpha Beta Gamma Delta Epsilon Zeta Eta");
+    assert_has_line(&screen, "Theta Iota");
+}
+
 // Prevents a regression where `h` fails to hide a subtree or omits the fold
 // marker on the folded row.
 #[test]
@@ -406,10 +491,10 @@ fn interactive_l_unfolds_node_and_restores_children() {
 #[test]
 #[serial]
 fn interactive_cursor_on_up_arrow_migrates_expansion_site() {
-    let (_dir, root) = setup_fixture();
+    let (_dir, root) = setup_fixture_with_shared_child();
     let session = TmuxSession::launch(&unique_session("migrate"), &root, 100, 30);
 
-    for _ in 0..4 {
+    for _ in 0..5 {
         session.send_key("j");
         sleep_ms(250);
     }
@@ -417,7 +502,39 @@ fn interactive_cursor_on_up_arrow_migrates_expansion_site() {
 
     assert_has_line(&screen, "│   └── [ ] TASK-T001: Shared prerequisite ↑");
     assert_has_line(&screen, "    └── [ ] TASK-T001: Shared prerequisite");
-    assert_no_line(&screen, "    └── [ ] TASK-T001: Shared prerequisite ↑");
+    assert_has_line(&screen, "        └── [ ] TASK-T000: Shared child");
+
+    session.send_key("Enter");
+    let popup = session.wait_for("┌ TASK-T001 · Shared prerequisite ─", Duration::from_secs(3));
+    assert!(
+        popup.contains("┌ TASK-T001 · Shared prerequisite ─"),
+        "cursor must remain on the selected shared task; screen:\n{popup}"
+    );
+}
+
+// Prevents a regression where folding the branch that owns a repeated task's
+// expansion hides that task's child from every remaining visible occurrence.
+#[test]
+#[serial]
+fn interactive_folded_selected_branch_falls_back_to_visible_occurrence() {
+    let (_dir, root) = setup_fixture_with_shared_child();
+    let session = TmuxSession::launch(&unique_session("foldselected"), &root, 100, 30);
+
+    for _ in 0..5 {
+        session.send_key("j");
+        sleep_ms(250);
+    }
+    session.wait_for_line("Shared prerequisite", Duration::from_secs(3));
+
+    session.send_key("k");
+    sleep_ms(300);
+    session.send_key("h");
+    let screen = session.wait_for("▸ TASK-T003", Duration::from_secs(3));
+
+    assert_has_line(&screen, "│   └── [ ] TASK-T001: Shared prerequisite");
+    assert_has_line(&screen, "│       └── [ ] TASK-T000: Shared child");
+    assert_has_line(&screen, "└── [ ] ▸ TASK-T003: Right branch");
+    assert_no_line(&screen, "│   └── [ ] TASK-T001: Shared prerequisite ↑");
 }
 
 // Prevents a regression where `g` fails to move the cursor to a visible task.
@@ -470,11 +587,11 @@ fn interactive_goto_invisible_confirm_n_keeps_position() {
     sleep_ms(200);
     session.send_key("Enter");
     let confirm = session.wait_for(
-        "TASK-T001 is not visible. Expand and jump? (y/n)",
+        "TASK-T001 is not visible. Expand and jump? [Y/n]",
         Duration::from_secs(3),
     );
     assert!(
-        confirm.contains("TASK-T001 is not visible. Expand and jump? (y/n)"),
+        confirm.contains("TASK-T001 is not visible. Expand and jump? [Y/n]"),
         "expected the goto confirm prompt; screen:\n{confirm}"
     );
 
@@ -508,7 +625,7 @@ fn interactive_goto_invisible_confirm_y_expands_and_lands() {
     session.send("TASK-T001");
     sleep_ms(200);
     session.send_key("Enter");
-    session.wait_for("Expand and jump? (y/n)", Duration::from_secs(3));
+    session.wait_for("Expand and jump? [Y/n]", Duration::from_secs(3));
 
     session.send_key("y");
     let screen = session.wait_for_line("Shared prerequisite", Duration::from_secs(3));
@@ -522,6 +639,37 @@ fn interactive_goto_invisible_confirm_y_expands_and_lands() {
         popup.contains("┌ TASK-T001 · Shared prerequisite ─"),
         "cursor must land on TASK-T001; screen:\n{popup}"
     );
+}
+
+// Prevents a regression where the [Y/n] prompt does not treat Enter as the
+// default affirmative choice.
+#[test]
+#[serial]
+fn interactive_goto_invisible_enter_uses_default_yes() {
+    let (_dir, root) = setup_fixture();
+    let session = TmuxSession::launch(&unique_session("gotoenter"), &root, 100, 30);
+
+    session.send_key("j");
+    sleep_ms(300);
+    session.send_key("h");
+    sleep_ms(400);
+    session.send_key("j");
+    sleep_ms(300);
+    session.send_key("h");
+    session.wait_for("▸ TASK-T003", Duration::from_secs(3));
+
+    session.send_key("g");
+    sleep_ms(400);
+    session.send("TASK-T001");
+    sleep_ms(200);
+    session.send_key("Enter");
+    session.wait_for("Expand and jump? [Y/n]", Duration::from_secs(3));
+
+    session.send_key("Enter");
+    let screen = session.wait_for_line("Shared prerequisite", Duration::from_secs(3));
+    assert_has_line(&screen, "├── [ ] TASK-T002: Left branch");
+    assert_has_line(&screen, "│   └── [ ] TASK-T001: Shared prerequisite");
+    assert_has_line(&screen, "└── [ ] ▸ TASK-T003: Right branch");
 }
 
 // Prevents a regression where goto of an unknown ID leaves no diagnostic.
@@ -668,8 +816,8 @@ fn interactive_popup_shows_all_detail_sections() {
     }
 }
 
-// Prevents a regression where a popup taller than a short terminal is clamped
-// with a "… more" marker instead of letting content scroll with j/k.
+// Prevents a regression where scrolling a tall popup removes the task title
+// or clamps content before the final detail lines are reachable.
 #[test]
 #[serial]
 fn interactive_short_terminal_popup_scrolls_without_clamp_marker() {
@@ -684,14 +832,25 @@ fn interactive_short_terminal_popup_scrolls_without_clamp_marker() {
     );
 
     session.send_key("j");
-    let after = session.wait_gone("┌ TASK-T004 · Tree root ─", Duration::from_secs(3));
+    let after = session.wait_gone(
+        "feat · pending · P1 · complexity S · parallel no",
+        Duration::from_secs(3),
+    );
+    assert!(
+        after.contains("┌ TASK-T004 · Tree root ─"),
+        "popup title must remain pinned while the body scrolls; screen:\n{after}"
+    );
     assert!(
         !after.contains('…') && !after.to_lowercase().contains("more"),
         "scrolled popup must not show a clamp marker; screen:\n{after}"
     );
-    // Scrolling moved the title/border off the top of the popup viewport.
+
+    for _ in 0..20 {
+        session.send_key("j");
+    }
+    let bottom = session.wait_for("file: task_2026-12-03_1.md", Duration::from_secs(3));
     assert!(
-        after.contains("feat · pending · P1 · complexity S · parallel no"),
-        "scrolled popup must still show content; screen:\n{after}"
+        bottom.contains("┌ TASK-T004 · Tree root ─"),
+        "popup title must remain pinned at the final body lines; screen:\n{bottom}"
     );
 }
